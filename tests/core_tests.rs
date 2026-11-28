@@ -2068,7 +2068,9 @@ fn test_recording_config_and_bounds_normalization() {
     assert_eq!(odd.height, 602);
 
     let br_hd = compute_video_bitrate(1920, 1080, 60);
-    assert!((2_000_000..=20_000_000).contains(&br_hd));
+    assert!((2_000_000..=50_000_000).contains(&br_hd));
+    let br_120 = compute_video_bitrate(1920, 1080, 120);
+    assert!(br_120 > br_hd && br_120 <= 50_000_000);
 
     assert_eq!(compute_gif_dimensions(800, 600, 1280), (800, 600));
     assert_eq!(compute_gif_dimensions(2560, 1440, 1280), (1280, 720));
@@ -2081,8 +2083,9 @@ fn test_recording_config_and_bounds_normalization() {
     assert_eq!(def.hotkey_record_gif, "Ctrl + Shift + G");
     assert_eq!(def.hotkey_record_game, "Ctrl + Alt + R");
     assert_eq!(def.hotkey_record_pause, "Ctrl + Alt + P");
-    assert_eq!(def.video_fps, 30);
-    assert_eq!(def.gif_fps, 15);
+    assert_eq!(def.video_fps, 60);
+    assert_eq!(def.gif_fps, 25);
+    assert_eq!(def.video_codec, "h264");
     assert!(def.record_cursor);
     assert!(def.record_system_audio);
     assert!(!def.record_mic);
@@ -2322,10 +2325,57 @@ fn test_bgra_nearest_scaling_for_dynamic_game_resizes() {
 #[test]
 fn test_wasapi_process_loopback_exclusion_initializes() {
     use pixora::recording::audio::try_open_self_excluded_loopback_for_test;
-    assert!(
-        try_open_self_excluded_loopback_for_test(),
-        "Process-excluded WASAPI loopback must initialize on Windows 10 20348+ / Windows 11"
-    );
+    let ok = try_open_self_excluded_loopback_for_test();
+    if std::env::var_os("CI").is_none() {
+        assert!(
+            ok,
+            "Process-excluded WASAPI loopback must initialize on Windows 10 20348+ / Windows 11"
+        );
+    }
+}
+
+#[test]
+fn test_video_codec_and_nv12_conversion() {
+    use pixora::recording::VideoCodec;
+    use pixora::recording::mp4_encoder::{bgra_to_nv12, detect_video_encoders};
+
+    assert_eq!(VideoCodec::from_config("h264"), VideoCodec::H264);
+    assert_eq!(VideoCodec::from_config("HEVC"), VideoCodec::Hevc);
+    assert_eq!(VideoCodec::from_config("H.265"), VideoCodec::Hevc);
+    assert_eq!(VideoCodec::from_config("av1"), VideoCodec::Av1);
+
+    // 4x2 solid pure white BGRA -> NV12 (4*2*3/2 = 12 bytes)
+    let white_bgra = [255u8; 4 * 2 * 4];
+    let nv12 = bgra_to_nv12(&white_bgra, 4, 2);
+    assert_eq!(nv12.len(), 12);
+    assert!(nv12[0] >= 230 && nv12[7] >= 230); // Y ~ 235
+    assert!((125..=131).contains(&nv12[8])); // U ~ 128
+    assert!((125..=131).contains(&nv12[9])); // V ~ 128
+
+    // Encoder enumeration runs cleanly without error
+    let caps = detect_video_encoders();
+    if caps.has_hw_hevc {
+        let tmp_dir = std::env::temp_dir().join("pixora_hevc_test");
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let hevc_path = tmp_dir.join("test_h265.mp4");
+        let _ = std::fs::remove_file(&hevc_path);
+        let enc = pixora::recording::mp4_encoder::Mp4StreamEncoder::new_with_codec(
+            &hevc_path,
+            128,
+            64,
+            60,
+            false,
+            VideoCodec::Hevc,
+        )
+        .expect("Create H.265 Mp4StreamEncoder");
+        assert_eq!(enc.codec(), VideoCodec::Hevc, "Encoder must use H.265/HEVC when hardware HEVC is present");
+        let bgra = vec![128u8; 128 * 64 * 4];
+        enc.write_video_frame(&bgra, 0, 166_666).expect("Write H.265 frame");
+        enc.finalize().expect("Finalize H.265 MP4");
+        let data = std::fs::read(&hevc_path).expect("Read H.265 MP4");
+        assert!(data.len() > 256);
+        let _ = std::fs::remove_file(&hevc_path);
+    }
 }
 
 

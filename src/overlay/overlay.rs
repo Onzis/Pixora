@@ -1387,8 +1387,8 @@ impl ScreenOverlayView {
         };
 
         let fps = match format {
-            crate::recording::RecordingFormat::Mp4 => self.config.video_fps.clamp(15, 60),
-            crate::recording::RecordingFormat::Gif => self.config.gif_fps.clamp(5, 30),
+            crate::recording::RecordingFormat::Mp4 => self.config.video_fps.clamp(15, 120),
+            crate::recording::RecordingFormat::Gif => self.config.gif_fps.clamp(5, 25),
         };
 
         let output_path = crate::recording::build_recording_output_path(&self.config, format);
@@ -1396,6 +1396,7 @@ impl ScreenOverlayView {
             bounds: phys_rect,
             target: crate::recording::RecordingTarget::Region(phys_rect),
             format,
+            codec: crate::recording::VideoCodec::from_config(&self.config.video_codec),
             fps,
             capture_cursor: self.config.record_cursor,
             record_system_audio: self.config.record_system_audio,

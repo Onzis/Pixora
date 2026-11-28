@@ -862,7 +862,31 @@ fn run_recording_loop(
         }
         let _com_guard = ComGuard;
 
-        let fps = config.fps.clamp(1, 60);
+        struct TimerPeriodGuard;
+        impl Drop for TimerPeriodGuard {
+            fn drop(&mut self) {
+                #[link(name = "winmm")]
+                unsafe extern "system" {
+                    fn timeEndPeriod(uperiod: u32) -> u32;
+                }
+                unsafe {
+                    timeEndPeriod(1);
+                }
+            }
+        }
+        #[link(name = "winmm")]
+        unsafe extern "system" {
+            fn timeBeginPeriod(uperiod: u32) -> u32;
+        }
+        unsafe {
+            timeBeginPeriod(1);
+        }
+        let _timer_guard = TimerPeriodGuard;
+
+        let fps = match config.format {
+            RecordingFormat::Mp4 => config.fps.clamp(1, 120),
+            RecordingFormat::Gif => config.fps.clamp(5, 25),
+        };
         let frame_interval = Duration::from_secs_f64(1.0 / fps as f64);
         let frame_duration_hns = (10_000_000i64 / fps as i64).max(10_000);
         let frame_duration_cs = ((100 / fps).max(2)) as u16;
@@ -875,12 +899,13 @@ fn run_recording_loop(
         match config.format {
             RecordingFormat::Mp4 => {
                 let want_audio = config.record_system_audio || config.record_mic;
-                let encoder = Mp4StreamEncoder::new(
+                let encoder = Mp4StreamEncoder::new_with_codec(
                     &config.output_path,
                     bounds.width,
                     bounds.height,
                     fps,
                     want_audio,
+                    config.codec,
                 )?;
 
                 let (audio_tx, audio_rx) = channel::<AudioChunk>();

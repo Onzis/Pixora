@@ -31,11 +31,15 @@ fn default_hotkey_record_pause() -> String {
 }
 
 fn default_video_fps() -> u32 {
-    30
+    60
 }
 
 fn default_gif_fps() -> u32 {
-    15
+    25
+}
+
+fn default_video_codec() -> String {
+    "h264".to_string()
 }
 
 fn default_true() -> bool {
@@ -145,6 +149,8 @@ pub struct AppConfig {
     pub video_fps: u32,
     #[serde(default = "default_gif_fps")]
     pub gif_fps: u32,
+    #[serde(default = "default_video_codec")]
+    pub video_codec: String,
     #[serde(default = "default_true")]
     pub record_cursor: bool,
     #[serde(default = "default_true")]
@@ -191,6 +197,7 @@ impl Default for AppConfig {
             hotkey_record_pause: default_hotkey_record_pause(),
             video_fps: default_video_fps(),
             gif_fps: default_gif_fps(),
+            video_codec: default_video_codec(),
             record_cursor: true,
             record_system_audio: true,
             record_mic: false,

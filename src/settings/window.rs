@@ -43,6 +43,7 @@ pub struct SettingsWindowView {
     pub last_checked_time: Option<String>,
     pub bust_image: Option<Arc<RenderImage>>,
     pub bust_started_at: Instant,
+    pub detected_encoders: crate::recording::mp4_encoder::DetectedEncoders,
 }
 
 impl SettingsWindowView {
@@ -66,10 +67,29 @@ impl SettingsWindowView {
             last_checked_time: None,
             bust_image,
             bust_started_at: Instant::now(),
+            detected_encoders: Default::default(),
         };
         if tab == SettingsTab::About && view.update_status == UpdateStatus::Idle {
             view.check_for_updates(cx);
         }
+
+        // Probe available GPU/Windows Media Foundation video encoders off the UI thread
+        cx.spawn(|this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
+            let cx = cx.clone();
+            async move {
+                let detected = cx
+                    .background_executor()
+                    .spawn(async { crate::recording::mp4_encoder::detect_video_encoders() })
+                    .await;
+                let _ = cx.update(|app| {
+                    let _ = this.update(app, |view, cx| {
+                        view.detected_encoders = detected;
+                        cx.notify();
+                    });
+                });
+            }
+        })
+        .detach();
 
         // Smooth ~20 FPS animation ticker for the dithered bust panel; stops when window closes.
         cx.spawn(|this: gpui::WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
@@ -1103,8 +1123,8 @@ impl SettingsWindowView {
                                                     .text_color(theme.text_primary)
                                                     .child(t(
                                                         lang,
-                                                        "Video Frame Rate (MP4 H.264)",
-                                                        "Частота кадров видео (MP4 H.264)",
+                                                        "Video Frame Rate (MP4)",
+                                                        "Частота кадров видео (MP4)",
                                                     )),
                                             )
                                             .child(
@@ -1113,8 +1133,8 @@ impl SettingsWindowView {
                                                     .text_color(theme.text_secondary)
                                                     .child(t(
                                                         lang,
-                                                        "Hardware-accelerated recording via Windows Media Foundation",
-                                                        "Аппаратное кодирование через Windows Media Foundation",
+                                                        "Up to 120 FPS hardware-accelerated recording via Windows Media Foundation",
+                                                        "Запись до 120 FPS с аппаратным ускорением Windows Media Foundation",
                                                     )),
                                             ),
                                     )
@@ -1131,7 +1151,7 @@ impl SettingsWindowView {
                                             .child(render_segmented_chip(
                                                 "chip-vid-fps-30",
                                                 "30 FPS",
-                                                self.config.video_fps != 60,
+                                                self.config.video_fps == 30,
                                                 theme,
                                                 cx.listener(|this, _, _, cx| {
                                                     this.config.video_fps = 30;
@@ -1141,15 +1161,124 @@ impl SettingsWindowView {
                                             .child(render_segmented_chip(
                                                 "chip-vid-fps-60",
                                                 "60 FPS",
-                                                self.config.video_fps == 60,
+                                                self.config.video_fps != 30
+                                                    && self.config.video_fps != 120,
                                                 theme,
                                                 cx.listener(|this, _, _, cx| {
                                                     this.config.video_fps = 60;
                                                     this.save_settings(cx);
                                                 }),
+                                            ))
+                                            .child(render_segmented_chip(
+                                                "chip-vid-fps-120",
+                                                "120 FPS",
+                                                self.config.video_fps == 120,
+                                                theme,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.config.video_fps = 120;
+                                                    this.save_settings(cx);
+                                                }),
                                             )),
                                     ),
                             )
+                            .child(render_card_divider(theme))
+                            .child({
+                                let active_codec = crate::recording::VideoCodec::from_config(
+                                    &self.config.video_codec,
+                                );
+                                let codec_desc = if self.detected_encoders.hardware_names.is_empty()
+                                {
+                                    t(
+                                        lang,
+                                        "Choose H.264 (AVC), H.265 (HEVC), or AV1 for GPU/Windows encoding",
+                                        "Выберите H.264 (AVC), H.265 (HEVC) или AV1 для записи",
+                                    )
+                                    .to_string()
+                                } else {
+                                    format!(
+                                        "{}: {}",
+                                        t(lang, "Detected GPU encoders", "Найдены GPU-кодеры"),
+                                        self.detected_encoders.hardware_names.join(", ")
+                                    )
+                                };
+
+                                div()
+                                    .px_4()
+                                    .py_3()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .mr_3()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .font_family("Georgia")
+                                                    .text_sm()
+                                                    .text_color(theme.text_primary)
+                                                    .child(t(
+                                                        lang,
+                                                        "Video Codec",
+                                                        "Видеокодек",
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(theme.text_secondary)
+                                                    .child(codec_desc),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .p_1()
+                                            .bg(theme.bg_dark)
+                                            .border_1()
+                                            .border_color(theme.border_subtle)
+                                            .child(render_segmented_chip(
+                                                "chip-codec-h264",
+                                                "H.264",
+                                                active_codec
+                                                    == crate::recording::VideoCodec::H264,
+                                                theme,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.config.video_codec = "h264".to_string();
+                                                    this.save_settings(cx);
+                                                }),
+                                            ))
+                                            .child(render_segmented_chip(
+                                                "chip-codec-hevc",
+                                                "H.265",
+                                                active_codec
+                                                    == crate::recording::VideoCodec::Hevc,
+                                                theme,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.config.video_codec = "hevc".to_string();
+                                                    this.save_settings(cx);
+                                                }),
+                                            ))
+                                            .child(render_segmented_chip(
+                                                "chip-codec-av1",
+                                                "AV1",
+                                                active_codec
+                                                    == crate::recording::VideoCodec::Av1,
+                                                theme,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.config.video_codec = "av1".to_string();
+                                                    this.save_settings(cx);
+                                                }),
+                                            )),
+                                    )
+                            })
                             .child(render_card_divider(theme))
                             .child(
                                 div()
@@ -1199,19 +1328,9 @@ impl SettingsWindowView {
                                             .border_1()
                                             .border_color(theme.border_subtle)
                                             .child(render_segmented_chip(
-                                                "chip-gif-fps-10",
-                                                "10 FPS",
-                                                self.config.gif_fps == 10,
-                                                theme,
-                                                cx.listener(|this, _, _, cx| {
-                                                    this.config.gif_fps = 10;
-                                                    this.save_settings(cx);
-                                                }),
-                                            ))
-                                            .child(render_segmented_chip(
                                                 "chip-gif-fps-15",
                                                 "15 FPS",
-                                                self.config.gif_fps != 10 && self.config.gif_fps != 20,
+                                                self.config.gif_fps == 15,
                                                 theme,
                                                 cx.listener(|this, _, _, cx| {
                                                     this.config.gif_fps = 15;
@@ -1225,6 +1344,17 @@ impl SettingsWindowView {
                                                 theme,
                                                 cx.listener(|this, _, _, cx| {
                                                     this.config.gif_fps = 20;
+                                                    this.save_settings(cx);
+                                                }),
+                                            ))
+                                            .child(render_segmented_chip(
+                                                "chip-gif-fps-25",
+                                                "25 FPS",
+                                                self.config.gif_fps != 15
+                                                    && self.config.gif_fps != 20,
+                                                theme,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.config.gif_fps = 25;
                                                     this.save_settings(cx);
                                                 }),
                                             )),

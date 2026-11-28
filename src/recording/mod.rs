@@ -40,11 +40,46 @@ pub enum RecordingTarget {
     GameWindow(isize),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum VideoCodec {
+    #[default]
+    H264,
+    Hevc,
+    Av1,
+}
+
+impl VideoCodec {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::H264 => "h264",
+            Self::Hevc => "hevc",
+            Self::Av1 => "av1",
+        }
+    }
+
+    pub fn from_config(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "hevc" | "h265" | "h.265" => Self::Hevc,
+            "av1" => Self::Av1,
+            _ => Self::H264,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::H264 => "H.264",
+            Self::Hevc => "HEVC",
+            Self::Av1 => "AV1",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct RecordingConfig {
     pub bounds: PhysicalRect,
     pub target: RecordingTarget,
     pub format: RecordingFormat,
+    pub codec: VideoCodec,
     pub fps: u32,
     pub capture_cursor: bool,
     pub record_system_audio: bool,
@@ -54,7 +89,7 @@ pub struct RecordingConfig {
     pub show_overlay_ui: bool,
 }
 
-/// Ensures width and height are even and at least 16px (required for H.264 YUV 4:2:0).
+/// Ensures width and height are even and at least 16px (required for H.264/HEVC/AV1 YUV 4:2:0).
 pub fn normalize_recording_bounds(rect: PhysicalRect) -> PhysicalRect {
     let w = (rect.width.max(16) & !1).max(16);
     let h = (rect.height.max(16) & !1).max(16);
@@ -66,11 +101,11 @@ pub fn normalize_recording_bounds(rect: PhysicalRect) -> PhysicalRect {
     }
 }
 
-/// Computes an appropriate target H.264 bitrate (bps) for given dimensions and frame rate.
+/// Computes an appropriate target video bitrate (bps) for given dimensions and frame rate.
 pub fn compute_video_bitrate(width: u32, height: u32, fps: u32) -> u32 {
     let pixels_per_sec = (width as u64) * (height as u64) * (fps.max(1) as u64);
-    // ~0.12 bits per pixel yields crisp screen text without bloated files
-    ((pixels_per_sec / 8).clamp(2_000_000, 20_000_000)) as u32
+    // ~0.125 bits per pixel keeps text and high-FPS gameplay sharp up to 120 FPS
+    ((pixels_per_sec / 8).clamp(2_000_000, 50_000_000)) as u32
 }
 
 /// Builds a collision-free output file path inside `config.save_directory`.
