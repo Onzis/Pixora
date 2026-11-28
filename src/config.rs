@@ -14,6 +14,34 @@ fn default_hotkey_window() -> String {
     "Alt + PrintScreen".to_string()
 }
 
+fn default_hotkey_record_video() -> String {
+    "Ctrl + Shift + R".to_string()
+}
+
+fn default_hotkey_record_gif() -> String {
+    "Ctrl + Shift + G".to_string()
+}
+
+fn default_hotkey_record_game() -> String {
+    "Ctrl + Alt + R".to_string()
+}
+
+fn default_hotkey_record_pause() -> String {
+    "Ctrl + Alt + P".to_string()
+}
+
+fn default_video_fps() -> u32 {
+    30
+}
+
+fn default_gif_fps() -> u32 {
+    15
+}
+
+fn default_true() -> bool {
+    true
+}
+
 fn default_ocr_language() -> String {
     "auto".to_string()
 }
@@ -105,6 +133,24 @@ pub struct AppConfig {
     pub auto_check_updates: bool,
     #[serde(default = "default_window_snapping")]
     pub window_snapping: bool,
+    #[serde(default = "default_hotkey_record_video")]
+    pub hotkey_record_video: String,
+    #[serde(default = "default_hotkey_record_gif")]
+    pub hotkey_record_gif: String,
+    #[serde(default = "default_hotkey_record_game")]
+    pub hotkey_record_game: String,
+    #[serde(default = "default_hotkey_record_pause")]
+    pub hotkey_record_pause: String,
+    #[serde(default = "default_video_fps")]
+    pub video_fps: u32,
+    #[serde(default = "default_gif_fps")]
+    pub gif_fps: u32,
+    #[serde(default = "default_true")]
+    pub record_cursor: bool,
+    #[serde(default = "default_true")]
+    pub record_system_audio: bool,
+    #[serde(default)]
+    pub record_mic: bool,
 }
 
 impl Default for AppConfig {
@@ -139,6 +185,15 @@ impl Default for AppConfig {
             ocr_language: default_ocr_language(),
             auto_check_updates: default_auto_check_updates(),
             window_snapping: default_window_snapping(),
+            hotkey_record_video: default_hotkey_record_video(),
+            hotkey_record_gif: default_hotkey_record_gif(),
+            hotkey_record_game: default_hotkey_record_game(),
+            hotkey_record_pause: default_hotkey_record_pause(),
+            video_fps: default_video_fps(),
+            gif_fps: default_gif_fps(),
+            record_cursor: true,
+            record_system_audio: true,
+            record_mic: false,
         }
     }
 }

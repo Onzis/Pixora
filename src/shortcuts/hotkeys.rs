@@ -7,6 +7,10 @@ pub enum HotkeyAction {
     CaptureRegion,
     CaptureFullscreen,
     CaptureActiveWindow,
+    RecordVideo,
+    RecordGif,
+    RecordGame,
+    RecordPause,
 }
 
 #[derive(Clone, Debug)]
@@ -15,19 +19,35 @@ pub enum HotkeyCommand {
         region: String,
         fullscreen: String,
         window: String,
+        record_video: String,
+        record_gif: String,
+        record_game: String,
+        record_pause: String,
     },
     Stop,
 }
 
 static HOTKEY_CMD_TX: Mutex<Option<Sender<HotkeyCommand>>> = Mutex::new(None);
 
-pub fn update_global_hotkeys(region: &str, fullscreen: &str, window: &str) {
+pub fn update_global_hotkeys(
+    region: &str,
+    fullscreen: &str,
+    window: &str,
+    record_video: &str,
+    record_gif: &str,
+    record_game: &str,
+    record_pause: &str,
+) {
     if let Ok(guard) = HOTKEY_CMD_TX.lock() {
         if let Some(tx) = guard.as_ref() {
             let _ = tx.send(HotkeyCommand::Update {
                 region: region.to_string(),
                 fullscreen: fullscreen.to_string(),
                 window: window.to_string(),
+                record_video: record_video.to_string(),
+                record_gif: record_gif.to_string(),
+                record_game: record_game.to_string(),
+                record_pause: record_pause.to_string(),
             });
         }
     }
@@ -181,6 +201,10 @@ pub fn start_hotkey_listener(sender: Sender<HotkeyAction>) {
         const ID_REGION: i32 = 101;
         const ID_FULLSCREEN: i32 = 102;
         const ID_WINDOW: i32 = 103;
+        const ID_RECORD_VIDEO: i32 = 104;
+        const ID_RECORD_GIF: i32 = 105;
+        const ID_RECORD_GAME: i32 = 106;
+        const ID_RECORD_PAUSE: i32 = 107;
 
         // Register initial hotkeys from loaded config
         let cfg = AppConfig::load();
@@ -193,6 +217,18 @@ pub fn start_hotkey_listener(sender: Sender<HotkeyAction>) {
         if let Some((mods, vk)) = parse_hotkey_string(&cfg.hotkey_window) {
             let _ = RegisterHotKey(None, ID_WINDOW, HOT_KEY_MODIFIERS(mods), vk);
         }
+        if let Some((mods, vk)) = parse_hotkey_string(&cfg.hotkey_record_video) {
+            let _ = RegisterHotKey(None, ID_RECORD_VIDEO, HOT_KEY_MODIFIERS(mods), vk);
+        }
+        if let Some((mods, vk)) = parse_hotkey_string(&cfg.hotkey_record_gif) {
+            let _ = RegisterHotKey(None, ID_RECORD_GIF, HOT_KEY_MODIFIERS(mods), vk);
+        }
+        if let Some((mods, vk)) = parse_hotkey_string(&cfg.hotkey_record_game) {
+            let _ = RegisterHotKey(None, ID_RECORD_GAME, HOT_KEY_MODIFIERS(mods), vk);
+        }
+        if let Some((mods, vk)) = parse_hotkey_string(&cfg.hotkey_record_pause) {
+            let _ = RegisterHotKey(None, ID_RECORD_PAUSE, HOT_KEY_MODIFIERS(mods), vk);
+        }
 
         let mut msg = MSG::default();
         loop {
@@ -203,10 +239,18 @@ pub fn start_hotkey_listener(sender: Sender<HotkeyAction>) {
                         region,
                         fullscreen,
                         window,
+                        record_video,
+                        record_gif,
+                        record_game,
+                        record_pause,
                     } => {
                         let _ = UnregisterHotKey(None, ID_REGION);
                         let _ = UnregisterHotKey(None, ID_FULLSCREEN);
                         let _ = UnregisterHotKey(None, ID_WINDOW);
+                        let _ = UnregisterHotKey(None, ID_RECORD_VIDEO);
+                        let _ = UnregisterHotKey(None, ID_RECORD_GIF);
+                        let _ = UnregisterHotKey(None, ID_RECORD_GAME);
+                        let _ = UnregisterHotKey(None, ID_RECORD_PAUSE);
 
                         if let Some((mods, vk)) = parse_hotkey_string(&region) {
                             let _ = RegisterHotKey(None, ID_REGION, HOT_KEY_MODIFIERS(mods), vk);
@@ -218,11 +262,35 @@ pub fn start_hotkey_listener(sender: Sender<HotkeyAction>) {
                         if let Some((mods, vk)) = parse_hotkey_string(&window) {
                             let _ = RegisterHotKey(None, ID_WINDOW, HOT_KEY_MODIFIERS(mods), vk);
                         }
+                        if let Some((mods, vk)) = parse_hotkey_string(&record_video) {
+                            let _ = RegisterHotKey(
+                                None,
+                                ID_RECORD_VIDEO,
+                                HOT_KEY_MODIFIERS(mods),
+                                vk,
+                            );
+                        }
+                        if let Some((mods, vk)) = parse_hotkey_string(&record_gif) {
+                            let _ =
+                                RegisterHotKey(None, ID_RECORD_GIF, HOT_KEY_MODIFIERS(mods), vk);
+                        }
+                        if let Some((mods, vk)) = parse_hotkey_string(&record_game) {
+                            let _ =
+                                RegisterHotKey(None, ID_RECORD_GAME, HOT_KEY_MODIFIERS(mods), vk);
+                        }
+                        if let Some((mods, vk)) = parse_hotkey_string(&record_pause) {
+                            let _ =
+                                RegisterHotKey(None, ID_RECORD_PAUSE, HOT_KEY_MODIFIERS(mods), vk);
+                        }
                     }
                     HotkeyCommand::Stop => {
                         let _ = UnregisterHotKey(None, ID_REGION);
                         let _ = UnregisterHotKey(None, ID_FULLSCREEN);
                         let _ = UnregisterHotKey(None, ID_WINDOW);
+                        let _ = UnregisterHotKey(None, ID_RECORD_VIDEO);
+                        let _ = UnregisterHotKey(None, ID_RECORD_GIF);
+                        let _ = UnregisterHotKey(None, ID_RECORD_GAME);
+                        let _ = UnregisterHotKey(None, ID_RECORD_PAUSE);
                         return;
                     }
                 }
@@ -243,6 +311,18 @@ pub fn start_hotkey_listener(sender: Sender<HotkeyAction>) {
                         }
                         ID_WINDOW => {
                             let _ = sender.send(HotkeyAction::CaptureActiveWindow);
+                        }
+                        ID_RECORD_VIDEO => {
+                            let _ = sender.send(HotkeyAction::RecordVideo);
+                        }
+                        ID_RECORD_GIF => {
+                            let _ = sender.send(HotkeyAction::RecordGif);
+                        }
+                        ID_RECORD_GAME => {
+                            let _ = sender.send(HotkeyAction::RecordGame);
+                        }
+                        ID_RECORD_PAUSE => {
+                            let _ = sender.send(HotkeyAction::RecordPause);
                         }
                         _ => {}
                     }

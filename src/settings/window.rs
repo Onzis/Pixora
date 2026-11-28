@@ -25,6 +25,10 @@ pub enum ShortcutRebindTarget {
     Region,
     Fullscreen,
     Window,
+    RecordVideo,
+    RecordGif,
+    RecordGame,
+    RecordPause,
 }
 
 pub struct SettingsWindowView {
@@ -128,6 +132,10 @@ impl SettingsWindowView {
             &self.config.hotkey_region,
             &self.config.hotkey_fullscreen,
             &self.config.hotkey_window,
+            &self.config.hotkey_record_video,
+            &self.config.hotkey_record_gif,
+            &self.config.hotkey_record_game,
+            &self.config.hotkey_record_pause,
         );
         if let Err(e) = self.config.save() {
             crate::logging::log_error("config", format!("Failed to save config: {}", e));
@@ -219,6 +227,18 @@ impl Render for SettingsWindowView {
                             }
                             ShortcutRebindTarget::Window => {
                                 this.config.hotkey_window = hotkey_str.clone();
+                            }
+                            ShortcutRebindTarget::RecordVideo => {
+                                this.config.hotkey_record_video = hotkey_str.clone();
+                            }
+                            ShortcutRebindTarget::RecordGif => {
+                                this.config.hotkey_record_gif = hotkey_str.clone();
+                            }
+                            ShortcutRebindTarget::RecordGame => {
+                                this.config.hotkey_record_game = hotkey_str.clone();
+                            }
+                            ShortcutRebindTarget::RecordPause => {
+                                this.config.hotkey_record_pause = hotkey_str.clone();
                             }
                         }
                         this.rebinding_target = None;
@@ -421,43 +441,29 @@ impl Render for SettingsWindowView {
                             // Integrated Animated Classical Sculpt
                             .child(
                                 div()
-                                    .w(px(210.0))
+                                    .size(px(172.0))
                                     .flex_shrink_0()
-                                    .flex()
-                                    .flex_col()
-                                    .items_end()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .size(px(204.0))
-                                            .bg(theme.bg_dark)
-                                            .when_some(hero_bust, |el, img_arc| {
-                                                let frame_count = img_arc.frame_count().max(1);
-                                                let frame_index =
-                                                    ((elapsed * 18.0) as usize) % frame_count;
-                                                el.child(
-                                                    canvas(
-                                                        |_, _, _| (),
-                                                        move |bounds, _, window, _cx| {
-                                                            let _ = window.paint_image(
-                                                                bounds,
-                                                                Corners::default(),
-                                                                img_arc.clone(),
-                                                                frame_index,
-                                                                false,
-                                                            );
-                                                        },
-                                                    )
-                                                    .size_full(),
-                                                )
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(9.5))
-                                            .text_color(theme.text_muted)
-                                            .child("DITHER · BAYER 8x8 · 2x"),
-                                    ),
+                                    .bg(theme.bg_dark)
+                                    .when_some(hero_bust, |el, img_arc| {
+                                        let frame_count = img_arc.frame_count().max(1);
+                                        let frame_index =
+                                            ((elapsed * 18.0) as usize) % frame_count;
+                                        el.child(
+                                            canvas(
+                                                |_, _, _| (),
+                                                move |bounds, _, window, _cx| {
+                                                    let _ = window.paint_image(
+                                                        bounds,
+                                                        Corners::default(),
+                                                        img_arc.clone(),
+                                                        frame_index,
+                                                        false,
+                                                    );
+                                                },
+                                            )
+                                            .size_full(),
+                                        )
+                                    }),
                             ),
                     )
                     .child(render_card_divider(theme))
@@ -1057,6 +1063,237 @@ impl SettingsWindowView {
                             ),
                     ),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(render_section_title(
+                        t(
+                            lang,
+                            "VIDEO & GIF RECORDING",
+                            "ЗАПИСЬ ВИДЕО И GIF",
+                        ),
+                        theme,
+                    ))
+                    .child(
+                        div()
+                            .bg(theme.bg_surface)
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .child(
+                                div()
+                                    .px_4()
+                                    .py_3()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .mr_3()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .font_family("Georgia")
+                                                    .text_sm()
+                                                    .text_color(theme.text_primary)
+                                                    .child(t(
+                                                        lang,
+                                                        "Video Frame Rate (MP4 H.264)",
+                                                        "Частота кадров видео (MP4 H.264)",
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(theme.text_secondary)
+                                                    .child(t(
+                                                        lang,
+                                                        "Hardware-accelerated recording via Windows Media Foundation",
+                                                        "Аппаратное кодирование через Windows Media Foundation",
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .p_1()
+                                            .bg(theme.bg_dark)
+                                            .border_1()
+                                            .border_color(theme.border_subtle)
+                                            .child(render_segmented_chip(
+                                                "chip-vid-fps-30",
+                                                "30 FPS",
+                                                self.config.video_fps != 60,
+                                                theme,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.config.video_fps = 30;
+                                                    this.save_settings(cx);
+                                                }),
+                                            ))
+                                            .child(render_segmented_chip(
+                                                "chip-vid-fps-60",
+                                                "60 FPS",
+                                                self.config.video_fps == 60,
+                                                theme,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.config.video_fps = 60;
+                                                    this.save_settings(cx);
+                                                }),
+                                            )),
+                                    ),
+                            )
+                            .child(render_card_divider(theme))
+                            .child(
+                                div()
+                                    .px_4()
+                                    .py_3()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .mr_3()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_0p5()
+                                            .child(
+                                                div()
+                                                    .font_family("Georgia")
+                                                    .text_sm()
+                                                    .text_color(theme.text_primary)
+                                                    .child(t(
+                                                        lang,
+                                                        "GIF Frame Rate",
+                                                        "Частота кадров GIF",
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(theme.text_secondary)
+                                                    .child(t(
+                                                        lang,
+                                                        "Balanced frame rate for smooth animations and compact file size",
+                                                        "Баланс плавности анимации и размера файла GIF",
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .gap_1()
+                                            .p_1()
+                                            .bg(theme.bg_dark)
+                                            .border_1()
+                                            .border_color(theme.border_subtle)
+                                            .child(render_segmented_chip(
+                                                "chip-gif-fps-10",
+                                                "10 FPS",
+                                                self.config.gif_fps == 10,
+                                                theme,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.config.gif_fps = 10;
+                                                    this.save_settings(cx);
+                                                }),
+                                            ))
+                                            .child(render_segmented_chip(
+                                                "chip-gif-fps-15",
+                                                "15 FPS",
+                                                self.config.gif_fps != 10 && self.config.gif_fps != 20,
+                                                theme,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.config.gif_fps = 15;
+                                                    this.save_settings(cx);
+                                                }),
+                                            ))
+                                            .child(render_segmented_chip(
+                                                "chip-gif-fps-20",
+                                                "20 FPS",
+                                                self.config.gif_fps == 20,
+                                                theme,
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.config.gif_fps = 20;
+                                                    this.save_settings(cx);
+                                                }),
+                                            )),
+                                    ),
+                            )
+                            .child(render_card_divider(theme))
+                            .child(render_setting_row(
+                                t(lang, "Capture mouse cursor", "Записывать курсор мыши"),
+                                t(
+                                    lang,
+                                    "Include the Windows cursor in MP4 and GIF recordings",
+                                    "Отображать курсор мыши в записанных MP4 и GIF",
+                                ),
+                                theme,
+                                render_switch(
+                                    "toggle-record-cursor",
+                                    self.config.record_cursor,
+                                    theme,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.config.record_cursor = !this.config.record_cursor;
+                                        this.save_settings(cx);
+                                    }),
+                                ),
+                            ))
+                            .child(render_card_divider(theme))
+                            .child(render_setting_row(
+                                t(
+                                    lang,
+                                    "Record system audio (WASAPI)",
+                                    "Запись системного звука (WASAPI)",
+                                ),
+                                t(
+                                    lang,
+                                    "Capture desktop audio output directly into MP4 recordings",
+                                    "Захватывать звук рабочего стола и приложений в MP4",
+                                ),
+                                theme,
+                                render_switch(
+                                    "toggle-record-sys-audio",
+                                    self.config.record_system_audio,
+                                    theme,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.config.record_system_audio =
+                                            !this.config.record_system_audio;
+                                        this.save_settings(cx);
+                                    }),
+                                ),
+                            ))
+                            .child(render_card_divider(theme))
+                            .child(render_setting_row(
+                                t(lang, "Record microphone", "Запись микрофона"),
+                                t(
+                                    lang,
+                                    "Mix default microphone input into MP4 recordings",
+                                    "Добавлять голос с микрофона по умолчанию в MP4",
+                                ),
+                                theme,
+                                render_switch(
+                                    "toggle-record-mic",
+                                    self.config.record_mic,
+                                    theme,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.config.record_mic = !this.config.record_mic;
+                                        this.save_settings(cx);
+                                    }),
+                                ),
+                            )),
+                    ),
+            )
     }
 
     fn render_shortcuts_tab(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -1093,6 +1330,46 @@ impl SettingsWindowView {
                 ),
                 &self.config.hotkey_window,
                 ShortcutRebindTarget::Window,
+            ),
+            (
+                t(lang, "Record Video (MP4)", "Запись видео (MP4)"),
+                t(
+                    lang,
+                    "Select area to start/stop hardware MP4 recording",
+                    "Выбрать область для старта или остановки записи MP4",
+                ),
+                &self.config.hotkey_record_video,
+                ShortcutRebindTarget::RecordVideo,
+            ),
+            (
+                t(lang, "Record GIF", "Запись GIF"),
+                t(
+                    lang,
+                    "Select area to start/stop animated GIF recording",
+                    "Выбрать область для старта или остановки записи GIF",
+                ),
+                &self.config.hotkey_record_gif,
+                ShortcutRebindTarget::RecordGif,
+            ),
+            (
+                t(lang, "Record Game / Fullscreen", "Запись игры / полного экрана"),
+                t(
+                    lang,
+                    "Start/stop direct capture of active game window or fullscreen",
+                    "Запустить или остановить прямую запись активной игры или полного экрана",
+                ),
+                &self.config.hotkey_record_game,
+                ShortcutRebindTarget::RecordGame,
+            ),
+            (
+                t(lang, "Pause / Resume Recording", "Пауза / продолжение записи"),
+                t(
+                    lang,
+                    "Pause or resume active video/GIF/game recording",
+                    "Поставить на паузу или продолжить активную запись",
+                ),
+                &self.config.hotkey_record_pause,
+                ShortcutRebindTarget::RecordPause,
             ),
         ];
 
@@ -1145,6 +1422,14 @@ impl SettingsWindowView {
                                         this.config.hotkey_fullscreen =
                                             "Shift + PrintScreen".to_string();
                                         this.config.hotkey_window = "Alt + PrintScreen".to_string();
+                                        this.config.hotkey_record_video =
+                                            "Ctrl + Shift + R".to_string();
+                                        this.config.hotkey_record_gif =
+                                            "Ctrl + Shift + G".to_string();
+                                        this.config.hotkey_record_game =
+                                            "Ctrl + Alt + R".to_string();
+                                        this.config.hotkey_record_pause =
+                                            "Ctrl + Alt + P".to_string();
                                         this.rebinding_target = None;
                                         this.save_settings(cx);
                                     }))
@@ -1246,6 +1531,10 @@ impl SettingsWindowView {
                                                                     ShortcutRebindTarget::Region => "btn-rebind-region",
                                                                     ShortcutRebindTarget::Fullscreen => "btn-rebind-fs",
                                                                     ShortcutRebindTarget::Window => "btn-rebind-win",
+                                                                    ShortcutRebindTarget::RecordVideo => "btn-rebind-rec-vid",
+                                                                    ShortcutRebindTarget::RecordGif => "btn-rebind-rec-gif",
+                                                                    ShortcutRebindTarget::RecordGame => "btn-rebind-rec-game",
+                                                                    ShortcutRebindTarget::RecordPause => "btn-rebind-rec-pause",
                                                                 })
                                                                 .px_2p5()
                                                                 .py_1()

@@ -10,6 +10,40 @@ pub fn is_wgc_supported() -> bool {
     GraphicsCaptureSession::IsSupported().unwrap_or(false)
 }
 
+#[cfg(windows)]
+static BORDERLESS_ACCESS_INIT: std::sync::Once = std::sync::Once::new();
+
+/// Requests borderless capture access once on a background MTA thread so the GPUI STA
+/// thread never pumps COM messages while holding an App RefCell borrow.
+#[cfg(windows)]
+pub fn request_borderless_access_async() {
+    BORDERLESS_ACCESS_INIT.call_once(|| {
+        std::thread::spawn(|| unsafe {
+            use windows::Graphics::Capture::{GraphicsCaptureAccess, GraphicsCaptureAccessKind};
+            use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
+
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            if let Ok(op) =
+                GraphicsCaptureAccess::RequestAccessAsync(GraphicsCaptureAccessKind::Borderless)
+            {
+                let _ = op.get();
+            }
+            CoUninitialize();
+        });
+    });
+}
+
+/// Configures cursor visibility and disables the OS yellow capture border when supported.
+#[cfg(windows)]
+pub fn configure_wgc_session(
+    session: &windows::Graphics::Capture::GraphicsCaptureSession,
+    cursor_enabled: bool,
+) {
+    request_borderless_access_async();
+    let _ = session.SetIsCursorCaptureEnabled(cursor_enabled);
+    let _ = session.SetIsBorderRequired(false);
+}
+
 #[cfg(not(windows))]
 pub fn is_wgc_supported() -> bool {
     false
@@ -162,8 +196,8 @@ pub fn capture_virtual_screen_wgc() -> Result<ScreenCapture, String> {
             .CreateCaptureSession(&item)
             .map_err(|e| format!("CreateCaptureSession failed: {:?}", e))?;
 
-        // Disable hardware cursor drawing into the frame
-        let _ = session.SetIsCursorCaptureEnabled(false);
+        // Disable hardware cursor drawing and yellow OS border when supported
+        configure_wgc_session(&session, false);
 
         let (tx, rx) = channel::<()>();
         let tx_arc = Arc::new(Mutex::new(Some(tx)));

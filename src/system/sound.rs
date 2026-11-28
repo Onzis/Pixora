@@ -44,7 +44,7 @@ pub fn get_or_extract_sound_path() -> Option<PathBuf> {
 #[cfg(windows)]
 mod win_audio {
     use std::path::Path;
-    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     #[link(name = "winmm")]
     unsafe extern "system" {
@@ -56,7 +56,7 @@ mod win_audio {
         ) -> u32;
     }
 
-    static MCI_MUTEX: Mutex<()> = Mutex::new(());
+    static SFX_ALIAS_SEQ: AtomicU32 = AtomicU32::new(1);
 
     fn send_mci(cmd: &str) -> u32 {
         let mut wide: Vec<u16> = cmd.encode_utf16().collect();
@@ -64,29 +64,46 @@ mod win_audio {
         unsafe { mciSendStringW(wide.as_ptr(), std::ptr::null_mut(), 0, std::ptr::null_mut()) }
     }
 
-    pub fn play_file(path: &Path) {
-        let _lock = MCI_MUTEX.lock();
+    pub fn play_file_wait(path: &Path) {
+        let id = SFX_ALIAS_SEQ.fetch_add(1, Ordering::Relaxed);
+        let alias = format!("pixora_sfx_{}", id);
         let path_str = path.to_string_lossy();
-
-        // 1. Try to replay alias directly from start
-        let res = send_mci("play pixora_sfx from 0");
-        if res != 0 {
-            // 2. If not open yet or errored, close previous and open file
-            send_mci("close pixora_sfx");
-            let open_cmd = format!("open \"{}\" type mpegvideo alias pixora_sfx", path_str);
-            let open_res = send_mci(&open_cmd);
-            if open_res == 0 {
-                send_mci("play pixora_sfx from 0");
-            }
+        let open_cmd = format!("open \"{}\" type mpegvideo alias {}", path_str, alias);
+        if send_mci(&open_cmd) == 0 {
+            let play_cmd = format!("play {} from 0 wait", alias);
+            let _ = send_mci(&play_cmd);
+            let close_cmd = format!("close {}", alias);
+            let _ = send_mci(&close_cmd);
         }
     }
 }
 
+static SFX_PLAYING_COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Returns `true` while Pixora's own shutter SFX is actively playing (plus mixer tail),
+/// so WASAPI loopback capture can mute system audio and keep the shutter off recordings.
+pub fn is_capture_sound_playing() -> bool {
+    SFX_PLAYING_COUNT.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
 pub fn play_capture_sound() {
+    struct SfxGuard;
+    impl Drop for SfxGuard {
+        fn drop(&mut self) {
+            SFX_PLAYING_COUNT.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    SFX_PLAYING_COUNT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     std::thread::spawn(|| {
+        let _guard = SfxGuard;
         if let Some(sound_path) = get_or_extract_sound_path() {
             #[cfg(windows)]
-            win_audio::play_file(&sound_path);
+            {
+                win_audio::play_file_wait(&sound_path);
+                // Allow Windows WASAPI loopback buffer to flush the final SFX samples
+                std::thread::sleep(std::time::Duration::from_millis(120));
+            }
         }
     });
 }

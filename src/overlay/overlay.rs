@@ -561,6 +561,7 @@ pub struct ScreenOverlayView {
     pub beautify_hover_token: u32,
     pub last_used_shape: ToolKind,
     pub preset_thumbnails: Vec<(crate::image::beautify::BeautifyPreset, Arc<RenderImage>)>,
+    pub pending_record_mode: Option<crate::recording::RecordingFormat>,
 }
 
 impl ScreenOverlayView {
@@ -731,6 +732,7 @@ impl ScreenOverlayView {
                 .iter()
                 .map(|&p| (p, crate::overlay::toolbar::generate_preset_thumbnail(p, 88, 54)))
                 .collect(),
+            pending_record_mode: None,
         }
     }
 
@@ -1357,6 +1359,66 @@ impl ScreenOverlayView {
         } else {
             self.show_toast(t(lang, "Select an area first", "Сначала выделите область"), cx);
         }
+    }
+
+    pub fn do_start_recording(
+        &mut self,
+        format: crate::recording::RecordingFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_text_input();
+        let lang = self.config.language.resolve();
+        if !self.selection.is_active || self.selection.width() < 16.0 || self.selection.height() < 16.0 {
+            self.show_toast(t(lang, "Select a larger area to record", "Выделите область побольше для записи"), cx);
+            return;
+        }
+
+        if crate::recording::is_recording_active() {
+            self.show_toast(t(lang, "Recording is already active", "Запись уже идёт"), cx);
+            return;
+        }
+
+        let phys_rect = crate::system::windows::PhysicalRect {
+            x: self.capture.bounds.x + self.selection.x().round() as i32,
+            y: self.capture.bounds.y + self.selection.y().round() as i32,
+            width: self.selection.width().round() as u32,
+            height: self.selection.height().round() as u32,
+        };
+
+        let fps = match format {
+            crate::recording::RecordingFormat::Mp4 => self.config.video_fps.clamp(15, 60),
+            crate::recording::RecordingFormat::Gif => self.config.gif_fps.clamp(5, 30),
+        };
+
+        let output_path = crate::recording::build_recording_output_path(&self.config, format);
+        let rec_config = crate::recording::RecordingConfig {
+            bounds: phys_rect,
+            target: crate::recording::RecordingTarget::Region(phys_rect),
+            format,
+            fps,
+            capture_cursor: self.config.record_cursor,
+            record_system_audio: self.config.record_system_audio,
+            record_mic: self.config.record_mic,
+            output_path,
+            auto_copy_file: self.config.auto_copy_to_clipboard,
+            show_overlay_ui: true,
+        };
+
+        window.remove_window();
+        if self.config.sound_effects {
+            play_capture_sound();
+        }
+        let ctrl = crate::recording::recorder::start_screen_recording(rec_config, lang);
+        cx.spawn(move |_view, cx: &mut gpui::AsyncApp| {
+            let cx = cx.clone();
+            async move {
+                let _ = cx.update(|app| {
+                    crate::recording::hud::open_recording_hud_window(app, ctrl, lang);
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn do_ocr(&mut self, cx: &mut Context<Self>) {
@@ -2486,7 +2548,7 @@ impl ScreenOverlayView {
     pub fn handle_mouse_up(
         &mut self,
         ev: &MouseUpEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let p = ev.position;
@@ -2548,6 +2610,7 @@ impl ScreenOverlayView {
             }
         }
 
+        let was_creating = matches!(self.drag_mode, SelectionDragMode::Creating { .. });
         let was_moving_or_resizing = matches!(self.drag_mode, SelectionDragMode::Moving { .. } | SelectionDragMode::Resizing { .. });
         self.drag_mode = SelectionDragMode::None;
         self.drawing_start = None;
@@ -2599,6 +2662,12 @@ impl ScreenOverlayView {
             self.selection.is_active = true;
             self.hovered_window = None;
             self.drag_mode = SelectionDragMode::None;
+            if let Some(fmt) = self.pending_record_mode.take() {
+                if self.selection.width() >= 16.0 && self.selection.height() >= 16.0 {
+                    self.do_start_recording(fmt, window, cx);
+                    return;
+                }
+            }
             cx.notify();
             return;
         }
@@ -2607,6 +2676,15 @@ impl ScreenOverlayView {
         if self.selection.width() < 12.0 || self.selection.height() < 12.0 {
             self.cancel_selection(cx);
             return;
+        }
+
+        if was_creating {
+            if let Some(fmt) = self.pending_record_mode.take() {
+                if self.selection.width() >= 16.0 && self.selection.height() >= 16.0 {
+                    self.do_start_recording(fmt, window, cx);
+                    return;
+                }
+            }
         }
     }
 
@@ -4185,11 +4263,23 @@ impl Render for ScreenOverlayView {
                                         .text_xs()
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .text_color(rgb(0xD0D0D8))
-                                        .child(t(
-                                            lang,
-                                            "Drag to select area  •  Space for fullscreen  •  Esc / Right Click to cancel",
-                                            "Выделите область  •  Пробел — весь экран  •  Esc / ПКМ — отмена",
-                                        )),
+                                        .child(match self.pending_record_mode {
+                                            Some(crate::recording::RecordingFormat::Mp4) => t(
+                                                lang,
+                                                "Drag or click window to record Video (MP4)  •  Esc / Right Click to cancel",
+                                                "Выделите область или окно для записи видео (MP4)  •  Esc / ПКМ — отмена",
+                                            ),
+                                            Some(crate::recording::RecordingFormat::Gif) => t(
+                                                lang,
+                                                "Drag or click window to record GIF  •  Esc / Right Click to cancel",
+                                                "Выделите область или окно для записи GIF  •  Esc / ПКМ — отмена",
+                                            ),
+                                            None => t(
+                                                lang,
+                                                "Drag to select area  •  Space for fullscreen  •  Esc / Right Click to cancel",
+                                                "Выделите область  •  Пробел — весь экран  •  Esc / ПКМ — отмена",
+                                            ),
+                                        }),
                                 ),
                         ),
                 );
@@ -4503,6 +4593,30 @@ impl Render for ScreenOverlayView {
                         }),
                     ))
                     .child(render_toolbar_button(
+                        "btn-record-video".into(),
+                        "icons/video.svg",
+                        false,
+                        theme_ref,
+                        cx.listener(|this, _, window, cx| {
+                            this.do_start_recording(crate::recording::RecordingFormat::Mp4, window, cx);
+                        }),
+                        cx.listener(move |this, hovered, _, cx| {
+                            this.set_tooltip(t(lang, "Record Video (MP4)", "Запись видео (MP4)"), 565.0, *hovered, cx);
+                        }),
+                    ))
+                    .child(render_toolbar_text_button(
+                        "btn-record-gif".into(),
+                        "GIF",
+                        false,
+                        theme_ref,
+                        cx.listener(|this, _, window, cx| {
+                            this.do_start_recording(crate::recording::RecordingFormat::Gif, window, cx);
+                        }),
+                        cx.listener(move |this, hovered, _, cx| {
+                            this.set_tooltip(t(lang, "Record Animated GIF", "Запись GIF"), 603.0, *hovered, cx);
+                        }),
+                    ))
+                    .child(render_toolbar_button(
                         "btn-undo".into(),
                         "icons/undo.svg",
                         false,
@@ -4511,7 +4625,7 @@ impl Render for ScreenOverlayView {
                             this.do_undo(cx);
                         }),
                         cx.listener(move |this, hovered, _, cx| {
-                            this.set_tooltip(t(lang, "Undo (Ctrl+Z)", "Отменить (Ctrl+Z)"), 565.0, *hovered, cx);
+                            this.set_tooltip(t(lang, "Undo (Ctrl+Z)", "Отменить (Ctrl+Z)"), 641.0, *hovered, cx);
                         }),
                     ))
                     .child(render_toolbar_button(
@@ -4523,7 +4637,7 @@ impl Render for ScreenOverlayView {
                             this.do_redo(cx);
                         }),
                         cx.listener(move |this, hovered, _, cx| {
-                            this.set_tooltip(t(lang, "Redo (Ctrl+Y)", "Повторить (Ctrl+Y)"), 601.0, *hovered, cx);
+                            this.set_tooltip(t(lang, "Redo (Ctrl+Y)", "Повторить (Ctrl+Y)"), 677.0, *hovered, cx);
                         }),
                     ))
                     .child(render_toolbar_button(
@@ -4535,7 +4649,7 @@ impl Render for ScreenOverlayView {
                             this.do_save(window, cx);
                         }),
                         cx.listener(move |this, hovered, _, cx| {
-                            this.set_tooltip(t(lang, "Save to PNG (Ctrl+S)", "Сохранить в PNG (Ctrl+S)"), 637.0, *hovered, cx);
+                            this.set_tooltip(t(lang, "Save to PNG (Ctrl+S)", "Сохранить в PNG (Ctrl+S)"), 713.0, *hovered, cx);
                         }),
                     ))
                     .child(render_toolbar_button(
@@ -4547,7 +4661,7 @@ impl Render for ScreenOverlayView {
                             this.do_copy(window, cx);
                         }),
                         cx.listener(move |this, hovered, _, cx| {
-                            this.set_tooltip(t(lang, "Copy to Clipboard (Ctrl+C)", "Копировать в буфер (Ctrl+C)"), 673.0, *hovered, cx);
+                            this.set_tooltip(t(lang, "Copy to Clipboard (Ctrl+C)", "Копировать в буфер (Ctrl+C)"), 749.0, *hovered, cx);
                         }),
                     ))
                     .child(

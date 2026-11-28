@@ -141,11 +141,11 @@ pub fn generate_dithered_bust_animated(
     let mut base_lum = vec![0.0f32; total_px];
     for y in 0..out_size {
         let v = y as f32 * inv_size;
-        let bottom_fade = smoothstep(1.0, 0.80, v);
+        let bottom_fade = smoothstep(1.0, 0.90, v);
         let row = (y * out_size) as usize;
         for x in 0..out_size {
             let u = x as f32 * inv_size;
-            let edge_fade = smoothstep(0.0, 0.05, u) * smoothstep(1.0, 0.95, u);
+            let edge_fade = smoothstep(0.0, 0.04, u) * smoothstep(1.0, 0.96, u);
             let raw_lum = resized.get_pixel(x, y).0[0] as f32 / 255.0;
             base_lum[row + x as usize] =
                 (raw_lum * bottom_fade * edge_fade).powf(1.12).clamp(0.0, 1.0);

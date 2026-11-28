@@ -260,3 +260,73 @@ pub fn copy_image_to_clipboard(_image: &RgbaImage) -> Result<(), String> {
 pub fn copy_text_to_clipboard(_text: &str) -> Result<(), String> {
     Err("Clipboard only implemented on Windows".to_string())
 }
+
+#[cfg(windows)]
+pub fn copy_file_to_clipboard(path: &std::path::Path) -> Result<(), String> {
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
+    use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
+    use windows::Win32::UI::Shell::DROPFILES;
+
+    let abs_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    // Double null-terminated UTF-16 path string required by CF_HDROP
+    let mut wide: Vec<u16> = abs_path.as_os_str().encode_wide_helper();
+    wide.push(0);
+    wide.push(0);
+
+    let header_size = std::mem::size_of::<DROPFILES>();
+    let total_bytes = header_size + wide.len() * 2;
+
+    unsafe {
+        let hmem = GlobalAlloc(GMEM_MOVEABLE, total_bytes)
+            .map_err(|e| format!("GlobalAlloc(CF_HDROP) failed: {}", e))?;
+        if hmem.0.is_null() {
+            return Err("GlobalAlloc(CF_HDROP) returned null".to_string());
+        }
+        let ptr = GlobalLock(hmem) as *mut u8;
+        if ptr.is_null() {
+            return Err("GlobalLock(CF_HDROP) failed".to_string());
+        }
+
+        let df = DROPFILES {
+            pFiles: header_size as u32,
+            fWide: true.into(),
+            ..Default::default()
+        };
+        std::ptr::copy_nonoverlapping(&df as *const _ as *const u8, ptr, header_size);
+        std::ptr::copy_nonoverlapping(
+            wide.as_ptr() as *const u8,
+            ptr.add(header_size),
+            wide.len() * 2,
+        );
+        let _ = GlobalUnlock(hmem);
+
+        OpenClipboard(None).map_err(|e| format!("OpenClipboard failed: {}", e))?;
+        let _ = EmptyClipboard();
+        const CF_HDROP: u32 = 15;
+        let res = SetClipboardData(CF_HDROP, Some(HANDLE(hmem.0)));
+        let _ = CloseClipboard();
+        res.map_err(|e| format!("SetClipboardData(CF_HDROP) failed: {}", e))?;
+        Ok(())
+    }
+}
+
+#[cfg(windows)]
+trait OsStrWideExt {
+    fn encode_wide_helper(&self) -> Vec<u16>;
+}
+
+#[cfg(windows)]
+impl OsStrWideExt for std::ffi::OsStr {
+    fn encode_wide_helper(&self) -> Vec<u16> {
+        use std::os::windows::ffi::OsStrExt;
+        self.encode_wide().collect()
+    }
+}
+
+#[cfg(not(windows))]
+pub fn copy_file_to_clipboard(_path: &std::path::Path) -> Result<(), String> {
+    Err("Clipboard only implemented on Windows".to_string())
+}

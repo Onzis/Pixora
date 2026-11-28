@@ -32,6 +32,11 @@ pub enum AppEvent {
     TriggerRegionCapture,
     TriggerFullscreenCapture,
     TriggerActiveWindowCapture,
+    TriggerVideoRecording,
+    TriggerGifRecording,
+    TriggerGameRecording,
+    TogglePauseRecording,
+    StopRecording,
     OpenSettings,
     OpenFolder,
     CheckUpdates,
@@ -97,6 +102,18 @@ impl PixoraApp {
                     HotkeyAction::CaptureActiveWindow => {
                         let _ = hotkey_tx.send(AppEvent::TriggerActiveWindowCapture);
                     }
+                    HotkeyAction::RecordVideo => {
+                        let _ = hotkey_tx.send(AppEvent::TriggerVideoRecording);
+                    }
+                    HotkeyAction::RecordGif => {
+                        let _ = hotkey_tx.send(AppEvent::TriggerGifRecording);
+                    }
+                    HotkeyAction::RecordGame => {
+                        let _ = hotkey_tx.send(AppEvent::TriggerGameRecording);
+                    }
+                    HotkeyAction::RecordPause => {
+                        let _ = hotkey_tx.send(AppEvent::TogglePauseRecording);
+                    }
                 }
             }
         });
@@ -114,6 +131,21 @@ impl PixoraApp {
                     }
                     TrayEvent::CaptureFullscreen => {
                         let _ = tray_tx.send(AppEvent::TriggerFullscreenCapture);
+                    }
+                    TrayEvent::RecordVideo => {
+                        let _ = tray_tx.send(AppEvent::TriggerVideoRecording);
+                    }
+                    TrayEvent::RecordGif => {
+                        let _ = tray_tx.send(AppEvent::TriggerGifRecording);
+                    }
+                    TrayEvent::RecordGame => {
+                        let _ = tray_tx.send(AppEvent::TriggerGameRecording);
+                    }
+                    TrayEvent::PauseResumeRecording => {
+                        let _ = tray_tx.send(AppEvent::TogglePauseRecording);
+                    }
+                    TrayEvent::StopRecording => {
+                        let _ = tray_tx.send(AppEvent::StopRecording);
                     }
                     TrayEvent::OpenSettings => {
                         let _ = tray_tx.send(AppEvent::OpenSettings);
@@ -147,6 +179,39 @@ impl PixoraApp {
                             AppEvent::TriggerActiveWindowCapture => {
                                 Self::capture_active_window_direct(app);
                             }
+                            AppEvent::TriggerVideoRecording => {
+                                if crate::recording::is_recording_active() {
+                                    crate::recording::stop_active_recording();
+                                } else {
+                                    Self::open_capture_overlay_with_mode(
+                                        app,
+                                        Some(crate::recording::RecordingFormat::Mp4),
+                                    );
+                                }
+                            }
+                            AppEvent::TriggerGifRecording => {
+                                if crate::recording::is_recording_active() {
+                                    crate::recording::stop_active_recording();
+                                } else {
+                                    Self::open_capture_overlay_with_mode(
+                                        app,
+                                        Some(crate::recording::RecordingFormat::Gif),
+                                    );
+                                }
+                            }
+                            AppEvent::TriggerGameRecording => {
+                                Self::start_game_recording_direct(app);
+                            }
+                            AppEvent::TogglePauseRecording => {
+                                if crate::recording::toggle_pause_active_recording().is_some()
+                                    && AppConfig::load().sound_effects
+                                {
+                                    play_capture_sound();
+                                }
+                            }
+                            AppEvent::StopRecording => {
+                                crate::recording::stop_active_recording();
+                            }
                             AppEvent::OpenSettings => {
                                 Self::open_settings_window(app);
                             }
@@ -171,6 +236,8 @@ impl PixoraApp {
 
         // 4. Background auto-update check on startup if enabled
         let startup_cfg = AppConfig::load();
+        #[cfg(windows)]
+        crate::capture::wgc::request_borderless_access_async();
         if startup_cfg.auto_check_updates {
             let lang = startup_cfg.language.resolve();
             std::thread::spawn(move || {
@@ -200,6 +267,50 @@ impl PixoraApp {
     }
 
     pub fn open_capture_overlay(cx: &mut App) {
+        Self::open_capture_overlay_with_mode(cx, None);
+    }
+
+    pub fn start_game_recording_direct(_cx: &mut App) {
+        if IS_OVERLAY_OPEN.load(Ordering::SeqCst) {
+            return;
+        }
+        if crate::recording::is_recording_active() {
+            crate::recording::stop_active_recording();
+            return;
+        }
+
+        let config = AppConfig::load();
+        let lang = config.language.resolve();
+        let (target, bounds) = crate::recording::recorder::detect_game_capture_target();
+        let norm_bounds = crate::recording::normalize_recording_bounds(bounds);
+        let output_path = crate::recording::build_recording_output_path(
+            &config,
+            crate::recording::RecordingFormat::Mp4,
+        );
+
+        let rec_cfg = crate::recording::RecordingConfig {
+            bounds: norm_bounds,
+            target,
+            format: crate::recording::RecordingFormat::Mp4,
+            fps: config.video_fps,
+            capture_cursor: config.record_cursor,
+            record_system_audio: config.record_system_audio,
+            record_mic: config.record_mic,
+            output_path,
+            auto_copy_file: config.auto_copy_to_clipboard,
+            show_overlay_ui: false,
+        };
+
+        if config.sound_effects {
+            play_capture_sound();
+        }
+        let _ = crate::recording::recorder::start_screen_recording(rec_cfg, lang);
+    }
+
+    pub fn open_capture_overlay_with_mode(
+        cx: &mut App,
+        record_mode: Option<crate::recording::RecordingFormat>,
+    ) {
         if IS_OVERLAY_OPEN.swap(true, Ordering::SeqCst) {
             return;
         }
@@ -290,7 +401,11 @@ impl PixoraApp {
                 }
             }
 
-            let view = cx.new(|cx| ScreenOverlayView::new(capture, config, overlay_hwnd, cx));
+            let view = cx.new(|cx| {
+                let mut v = ScreenOverlayView::new(capture, config, overlay_hwnd, cx);
+                v.pending_record_mode = record_mode;
+                v
+            });
             window.focus(&view.read(cx).focus_handle);
             view
         });
@@ -343,14 +458,14 @@ impl PixoraApp {
                     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
                     use windows::Win32::Foundation::HWND;
                     use windows::Win32::UI::WindowsAndMessaging::{
-                        BringWindowToTop, SetForegroundWindow, ShowWindow, SW_RESTORE,
+                        BringWindowToTop, SetForegroundWindow, ShowWindowAsync, SW_RESTORE,
                     };
 
                     if let Ok(wh) = window.window_handle() {
                         if let RawWindowHandle::Win32(h) = wh.as_raw() {
                             let hwnd = HWND(h.hwnd.get() as *mut _);
                             unsafe {
-                                let _ = ShowWindow(hwnd, SW_RESTORE);
+                                let _ = ShowWindowAsync(hwnd, SW_RESTORE);
                                 let _ = BringWindowToTop(hwnd);
                                 let _ = SetForegroundWindow(hwnd);
                                 crate::system::windows::set_window_exclude_from_capture(hwnd);
@@ -394,19 +509,11 @@ impl PixoraApp {
             {
                 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
                 use windows::Win32::Foundation::HWND;
-                use windows::Win32::UI::WindowsAndMessaging::{
-                    BringWindowToTop, SetForegroundWindow, ShowWindow, SW_RESTORE,
-                };
 
                 if let Ok(wh) = window.window_handle() {
                     if let RawWindowHandle::Win32(h) = wh.as_raw() {
                         let hwnd = HWND(h.hwnd.get() as *mut _);
-                        unsafe {
-                            let _ = ShowWindow(hwnd, SW_RESTORE);
-                            let _ = BringWindowToTop(hwnd);
-                            let _ = SetForegroundWindow(hwnd);
-                            crate::system::windows::set_window_exclude_from_capture(hwnd);
-                        }
+                        crate::system::windows::set_window_exclude_from_capture(hwnd);
                     }
                 }
             }

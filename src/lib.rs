@@ -11,6 +11,7 @@ pub mod logging;
 pub mod ocr;
 pub mod overlay;
 pub mod pin;
+pub mod recording;
 pub mod settings;
 pub mod shortcuts;
 pub mod system;

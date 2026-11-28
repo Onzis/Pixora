@@ -62,16 +62,12 @@ pub fn log_error(module: &str, msg: impl std::fmt::Display) {
     write_to_log(&line);
 }
 
-pub fn log_warn(module: &str, msg: impl std::fmt::Display) {
-    let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
-    let line = format!("[{}] [WARN] [{}] {}\n", timestamp, module, msg);
-    write_to_log(&line);
+pub fn log_warn(_module: &str, _msg: impl std::fmt::Display) {
+    // Intentionally omitted from pixora.log: only errors and crash reports are persisted.
 }
 
-pub fn log_info(module: &str, msg: impl std::fmt::Display) {
-    let timestamp = chrono::Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
-    let line = format!("[{}] [INFO] [{}] {}\n", timestamp, module, msg);
-    write_to_log(&line);
+pub fn log_info(_module: &str, _msg: impl std::fmt::Display) {
+    // Intentionally omitted from pixora.log: only errors and crash reports are persisted.
 }
 
 pub fn log_panic(info: &std::panic::PanicHookInfo) {

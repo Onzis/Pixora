@@ -3951,6 +3951,7 @@ version = "0.22.2"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
+ "gif",
  "gpui",
  "image",
  "raw-window-handle",
@@ -3961,6 +3962,7 @@ dependencies = [
  "smallvec",
  "toml 0.8.23",
  "windows 0.61.3",
+ "windows-core 0.61.2",
 ]
 
 [[package]]

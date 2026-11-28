@@ -4,6 +4,11 @@ use std::sync::mpsc::Sender;
 pub enum TrayEvent {
     CaptureRegion,
     CaptureFullscreen,
+    RecordVideo,
+    RecordGif,
+    RecordGame,
+    PauseResumeRecording,
+    StopRecording,
     OpenSettings,
     OpenFolder,
     CheckUpdates,
@@ -204,14 +209,36 @@ pub fn start_system_tray(event_sender: Sender<TrayEvent>) {
 
                         let m_region = to_wide(&format!("{} ({})", crate::i18n::t(lang, "Capture Region", "Снимок области"), config.hotkey_region));
                         let m_fs = to_wide(&format!("{} ({})", crate::i18n::t(lang, "Capture Fullscreen", "Снимок всего экрана"), config.hotkey_fullscreen));
+                        let m_rec_vid = to_wide(&format!("{} ({})", crate::i18n::t(lang, "Record Video (MP4)", "Запись видео (MP4)"), config.hotkey_record_video));
+                        let m_rec_gif = to_wide(&format!("{} ({})", crate::i18n::t(lang, "Record GIF", "Запись GIF"), config.hotkey_record_gif));
+                        let m_rec_game = to_wide(&format!("{} ({})", crate::i18n::t(lang, "Record Game / Fullscreen", "Запись игры / полного экрана"), config.hotkey_record_game));
+                        let is_paused = crate::recording::get_active_recording()
+                            .map(|c| c.is_paused.load(std::sync::atomic::Ordering::SeqCst))
+                            .unwrap_or(false);
+                        let pause_label = if is_paused {
+                            crate::i18n::t(lang, "Resume Recording", "Продолжить запись")
+                        } else {
+                            crate::i18n::t(lang, "Pause Recording", "Пауза записи")
+                        };
+                        let m_rec_pause = to_wide(&format!("{} ({})", pause_label, config.hotkey_record_pause));
+                        let m_rec_stop = to_wide(crate::i18n::t(lang, "Stop Recording", "Остановить запись"));
                         let m_settings = to_wide(crate::i18n::t(lang, "Settings", "Настройки"));
                         let m_folder = to_wide(crate::i18n::t(lang, "Open Screenshots Folder", "Открыть папку со снимками"));
                         let m_updates = to_wide(crate::i18n::t(lang, "Check for Updates...", "Проверить обновление..."));
                         let m_exit = to_wide(crate::i18n::t(lang, "Exit", "Выход"));
 
-                        let _ = AppendMenuW(hmenu, MF_STRING, 1, windows::core::PCWSTR(m_region.as_ptr()));
-                        let _ = AppendMenuW(hmenu, MF_STRING, 2, windows::core::PCWSTR(m_fs.as_ptr()));
-                        let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+                        if crate::recording::is_recording_active() {
+                            let _ = AppendMenuW(hmenu, MF_STRING, 11, windows::core::PCWSTR(m_rec_pause.as_ptr()));
+                            let _ = AppendMenuW(hmenu, MF_STRING, 9, windows::core::PCWSTR(m_rec_stop.as_ptr()));
+                            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+                        } else {
+                            let _ = AppendMenuW(hmenu, MF_STRING, 1, windows::core::PCWSTR(m_region.as_ptr()));
+                            let _ = AppendMenuW(hmenu, MF_STRING, 2, windows::core::PCWSTR(m_fs.as_ptr()));
+                            let _ = AppendMenuW(hmenu, MF_STRING, 7, windows::core::PCWSTR(m_rec_vid.as_ptr()));
+                            let _ = AppendMenuW(hmenu, MF_STRING, 8, windows::core::PCWSTR(m_rec_gif.as_ptr()));
+                            let _ = AppendMenuW(hmenu, MF_STRING, 10, windows::core::PCWSTR(m_rec_game.as_ptr()));
+                            let _ = AppendMenuW(hmenu, MF_SEPARATOR, 0, None);
+                        }
                         let _ = AppendMenuW(hmenu, MF_STRING, 3, windows::core::PCWSTR(m_settings.as_ptr()));
                         let _ = AppendMenuW(hmenu, MF_STRING, 4, windows::core::PCWSTR(m_folder.as_ptr()));
                         let _ = AppendMenuW(hmenu, MF_STRING, 6, windows::core::PCWSTR(m_updates.as_ptr()));
@@ -238,6 +265,11 @@ pub fn start_system_tray(event_sender: Sender<TrayEvent>) {
                                     4 => { let _ = sender.send(TrayEvent::OpenFolder); }
                                     5 => { let _ = sender.send(TrayEvent::Exit); }
                                     6 => { let _ = sender.send(TrayEvent::CheckUpdates); }
+                                    7 => { let _ = sender.send(TrayEvent::RecordVideo); }
+                                    8 => { let _ = sender.send(TrayEvent::RecordGif); }
+                                    9 => { let _ = sender.send(TrayEvent::StopRecording); }
+                                    10 => { let _ = sender.send(TrayEvent::RecordGame); }
+                                    11 => { let _ = sender.send(TrayEvent::PauseResumeRecording); }
                                     _ => {}
                                 }
                             }

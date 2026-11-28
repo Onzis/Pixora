@@ -1,7 +1,8 @@
 use std::sync::Arc;
 use gpui::{
     canvas, div, px, point, size, rgb, rgba, svg, Bounds, Context, Corners,
-    CursorStyle, FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Pixels, Point, Render, RenderImage,
+    CursorStyle, FocusHandle, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, RenderImage,
     ScrollDelta, ScrollWheelEvent, Subscription, Window, WindowBackgroundAppearance, WindowBounds,
     WindowKind, WindowOptions, prelude::*,
 };
@@ -15,6 +16,7 @@ pub struct PinnedScreenshotView {
     pub zoom: f32,
     pub opacity: f32,
     pub is_hovered: bool,
+    pub drag_offset: Option<(i32, i32)>,
     pub focus_handle: FocusHandle,
     pub theme: PixoraTheme,
     pub _bounds_subscription: Option<Subscription>,
@@ -37,6 +39,7 @@ impl PinnedScreenshotView {
             zoom: 1.0,
             opacity: 1.0,
             is_hovered: false,
+            drag_offset: None,
             focus_handle: cx.focus_handle(),
             theme: PixoraTheme::default(),
             _bounds_subscription,
@@ -44,32 +47,65 @@ impl PinnedScreenshotView {
     }
 
     #[cfg(windows)]
-    pub fn start_native_drag(&self, window: &mut Window) {
+    pub fn start_native_drag(&mut self, window: &mut Window) {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
-        use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
-        use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, HTCAPTION, WM_NCLBUTTONDOWN};
+        use windows::Win32::Foundation::{HWND, POINT, RECT};
+        use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect};
 
         if let Ok(handle) = window.window_handle() {
             if let RawWindowHandle::Win32(win32_handle) = handle.as_raw() {
                 let hwnd = HWND(win32_handle.hwnd.get() as *mut _);
+                let mut pt = POINT::default();
+                let mut rc = RECT::default();
                 unsafe {
-                    let _ = ReleaseCapture();
-                    let _ = SendMessageW(
-                        hwnd,
-                        WM_NCLBUTTONDOWN,
-                        Some(WPARAM(HTCAPTION as usize)),
-                        Some(LPARAM(0)),
-                    );
+                    if GetCursorPos(&mut pt).is_ok() && GetWindowRect(hwnd, &mut rc).is_ok() {
+                        self.drag_offset = Some((pt.x - rc.left, pt.y - rc.top));
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn update_native_drag(&self, window: &mut Window) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows::Win32::Foundation::{HWND, POINT};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetCursorPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+            SetWindowPos,
+        };
+
+        let Some((off_x, off_y)) = self.drag_offset else {
+            return;
+        };
+        if let Ok(handle) = window.window_handle() {
+            if let RawWindowHandle::Win32(win32_handle) = handle.as_raw() {
+                let hwnd = HWND(win32_handle.hwnd.get() as *mut _);
+                let mut pt = POINT::default();
+                unsafe {
+                    if GetCursorPos(&mut pt).is_ok() {
+                        let _ = SetWindowPos(
+                            hwnd,
+                            None,
+                            pt.x - off_x,
+                            pt.y - off_y,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+                        );
+                    }
                 }
             }
         }
     }
 
     #[cfg(not(windows))]
-    pub fn start_native_drag(&self, window: &mut Window) {
+    pub fn start_native_drag(&mut self, window: &mut Window) {
         window.start_window_move();
     }
+
+    #[cfg(not(windows))]
+    pub fn update_native_drag(&self, _window: &mut Window) {}
 
     #[cfg(windows)]
     pub fn get_max_pinned_dimensions(&self, window: &mut Window) -> (f32, f32) {
@@ -206,6 +242,17 @@ impl Render for PinnedScreenshotView {
                     } else {
                         this.start_native_drag(window);
                     }
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, _ev: &MouseMoveEvent, window, _| {
+                if this.drag_offset.is_some() {
+                    this.update_native_drag(window);
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _ev: &MouseUpEvent, _, _| {
+                    this.drag_offset = None;
                 }),
             )
             .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, window, cx| {

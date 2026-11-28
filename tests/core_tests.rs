@@ -46,7 +46,8 @@ fn test_config_adjacent_path() {
 
 #[test]
 fn test_sound_file_resolution_and_extraction() {
-    use pixora::system::sound::get_or_extract_sound_path;
+    use pixora::system::sound::{get_or_extract_sound_path, is_capture_sound_playing};
+    assert!(!is_capture_sound_playing());
     let path = get_or_extract_sound_path().expect("Sound path must be resolved or extracted");
     assert!(path.exists(), "Resolved sound file must exist on disk");
     let meta = std::fs::metadata(&path).expect("Metadata must be readable");
@@ -346,7 +347,7 @@ fn test_svg_asset_source_loads_all_icons() {
 
     let assets = PixoraAssets;
     let list = assets.list("").expect("List icons");
-    assert_eq!(list.len(), 41);
+    assert_eq!(list.len(), 47);
 
     for path in list {
         let content = assets.load(&path).expect("Load svg").expect("Found icon");
@@ -1674,14 +1675,14 @@ fn test_crash_and_error_logging_to_log_folder() {
     log_error("test_module", "Critical system test error occurred");
     assert!(expected_file.exists(), "pixora.log must be created on error");
 
-    // 3. Log a warning and info
+    // 3. Warnings and info messages must NOT be written to pixora.log (errors and crashes only)
     log_warn("test_module", "Sample warning message");
     log_info("test_module", "Sample info message");
 
     let content = std::fs::read_to_string(&expected_file).expect("Must read log file");
     assert!(content.contains("[ERROR] [test_module] Critical system test error occurred"));
-    assert!(content.contains("[WARN] [test_module] Sample warning message"));
-    assert!(content.contains("[INFO] [test_module] Sample info message"));
+    assert!(!content.contains("[WARN]"), "Warnings must not be persisted to pixora.log");
+    assert!(!content.contains("[INFO]"), "Info messages must not be persisted to pixora.log");
 
     // 4. Verify panic hook logging
     init_logging();
@@ -2036,6 +2037,295 @@ fn test_wgc_support_and_capture_fallback() {
     assert!(main_cap.bounds.width > 0 && main_cap.bounds.height > 0);
     assert_eq!(main_cap.image.width(), main_cap.bounds.width);
     assert_eq!(main_cap.image.height(), main_cap.bounds.height);
+}
+
+#[test]
+fn test_recording_config_and_bounds_normalization() {
+    use pixora::config::AppConfig;
+    use pixora::recording::gif_encoder::compute_gif_dimensions;
+    use pixora::recording::hud::format_elapsed_mm_ss;
+    use pixora::recording::{compute_video_bitrate, normalize_recording_bounds};
+    use pixora::system::windows::PhysicalRect;
+
+    let tiny = normalize_recording_bounds(PhysicalRect {
+        x: 10,
+        y: 20,
+        width: 5,
+        height: 9,
+    });
+    assert_eq!(tiny.width, 16);
+    assert_eq!(tiny.height, 16);
+
+    let odd = normalize_recording_bounds(PhysicalRect {
+        x: 0,
+        y: 0,
+        width: 801,
+        height: 603,
+    });
+    assert_eq!(odd.width % 2, 0);
+    assert_eq!(odd.height % 2, 0);
+    assert_eq!(odd.width, 800);
+    assert_eq!(odd.height, 602);
+
+    let br_hd = compute_video_bitrate(1920, 1080, 60);
+    assert!((2_000_000..=20_000_000).contains(&br_hd));
+
+    assert_eq!(compute_gif_dimensions(800, 600, 1280), (800, 600));
+    assert_eq!(compute_gif_dimensions(2560, 1440, 1280), (1280, 720));
+
+    assert_eq!(format_elapsed_mm_ss(0), "00:00");
+    assert_eq!(format_elapsed_mm_ss(65_400), "01:05");
+
+    let def = AppConfig::default();
+    assert_eq!(def.hotkey_record_video, "Ctrl + Shift + R");
+    assert_eq!(def.hotkey_record_gif, "Ctrl + Shift + G");
+    assert_eq!(def.hotkey_record_game, "Ctrl + Alt + R");
+    assert_eq!(def.hotkey_record_pause, "Ctrl + Alt + P");
+    assert_eq!(def.video_fps, 30);
+    assert_eq!(def.gif_fps, 15);
+    assert!(def.record_cursor);
+    assert!(def.record_system_audio);
+    assert!(!def.record_mic);
+}
+
+#[test]
+fn test_gif_stream_encoder_creates_valid_animated_gif() {
+    use pixora::recording::gif_encoder::GifStreamEncoder;
+
+    let tmp_dir = std::env::temp_dir().join("pixora_gif_test");
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let gif_path = tmp_dir.join("test_anim.gif");
+    let _ = std::fs::remove_file(&gif_path);
+
+    let w = 64u32;
+    let h = 48u32;
+    let mut enc = GifStreamEncoder::new(&gif_path, w, h, 10).expect("Create GIF encoder");
+    assert_eq!(enc.out_dimensions(), (64, 48));
+
+    // Frame 0: Blue in BGRA; Frame 1: Green; Frame 2: Red
+    let colors = [[255u8, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]];
+    for c in colors {
+        let mut frame_buf = Vec::with_capacity((w * h * 4) as usize);
+        for _ in 0..(w * h) {
+            frame_buf.extend_from_slice(&c);
+        }
+        enc.write_bgra_frame(&frame_buf, 6).expect("Write GIF frame");
+    }
+    enc.finish().expect("Finish GIF encoder");
+
+    let bytes = std::fs::read(&gif_path).expect("Read generated GIF");
+    assert!(bytes.starts_with(b"GIF89a"));
+
+    let mut decoder = gif::DecodeOptions::new();
+    decoder.set_color_output(gif::ColorOutput::RGBA);
+    let mut reader = decoder.read_info(std::io::Cursor::new(&bytes)).expect("Decode GIF");
+    let mut decoded_frames = 0usize;
+    while let Some(fr) = reader.read_next_frame().expect("Read frame") {
+        assert_eq!(fr.width, 64);
+        assert_eq!(fr.height, 48);
+        assert_eq!(fr.delay, 6);
+        decoded_frames += 1;
+    }
+    assert_eq!(decoded_frames, 3);
+    let _ = std::fs::remove_file(&gif_path);
+}
+
+#[test]
+fn test_wasapi_audio_resampler_and_mixer() {
+    use pixora::recording::audio::{mix_stereo_f32_to_pcm16, resample_to_stereo_48k};
+
+    // 441 mono 16-bit PCM frames (~10ms at 44100 Hz) -> ~480 stereo frames at 48kHz
+    let mut mono_bytes = Vec::with_capacity(441 * 2);
+    for _ in 0..441 {
+        mono_bytes.extend_from_slice(&16384i16.to_le_bytes());
+    }
+    let resampled = resample_to_stereo_48k(&mono_bytes, 441, 1, 16, false, 44_100);
+    assert!(!resampled.is_empty());
+    assert_eq!(resampled.len() % 2, 0);
+    // Amplitude stays near 0.5
+    assert!((resampled[0] - 0.5).abs() < 0.02);
+    assert!((resampled[1] - 0.5).abs() < 0.02);
+
+    // Mixing clamps gracefully without wrap-around
+    let sys = vec![0.8f32, -0.8f32];
+    let mic = vec![0.8f32, -0.8f32];
+    let mixed = mix_stereo_f32_to_pcm16(&sys, &mic, 2);
+    let l = i16::from_le_bytes([mixed[0], mixed[1]]);
+    let r = i16::from_le_bytes([mixed[2], mixed[3]]);
+    assert_eq!(l, 32767);
+    assert_eq!(r, -32767);
+}
+
+#[cfg(windows)]
+#[test]
+fn test_mp4_stream_encoder_h264_and_aac_orientation() {
+    use pixora::recording::mp4_encoder::Mp4StreamEncoder;
+
+    let tmp_dir = std::env::temp_dir().join("pixora_mp4_test");
+    let _ = std::fs::create_dir_all(&tmp_dir);
+    let mp4_path = tmp_dir.join("test_h264_aac.mp4");
+    let _ = std::fs::remove_file(&mp4_path);
+
+    let w = 128u32;
+    let h = 64u32;
+    let fps = 30u32;
+    let enc = Mp4StreamEncoder::new(&mp4_path, w, h, fps, true).expect("Create Mp4StreamEncoder");
+    assert_eq!(enc.dimensions(), (128, 64));
+
+    // Construct BGRA frame: Top half RED (B=0,G=0,R=255), Bottom half BLUE (B=255,G=0,R=0)
+    let mut bgra = vec![0u8; (w * h * 4) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let idx = ((y * w + x) * 4) as usize;
+            if y < h / 2 {
+                bgra[idx] = 0;
+                bgra[idx + 1] = 0;
+                bgra[idx + 2] = 255;
+                bgra[idx + 3] = 255;
+            } else {
+                bgra[idx] = 255;
+                bgra[idx + 1] = 0;
+                bgra[idx + 2] = 0;
+                bgra[idx + 3] = 255;
+            }
+        }
+    }
+
+    let frame_dur = 10_000_000i64 / fps as i64;
+    for i in 0..4 {
+        enc.write_video_frame(&bgra, i * frame_dur, frame_dur)
+            .expect("Write H264 video frame");
+    }
+
+    // Write 40ms of 48kHz stereo PCM16 audio
+    let silence_chunk = vec![0u8; 960 * 4];
+    enc.write_audio_pcm16(&silence_chunk, 0)
+        .expect("Write audio chunk 0");
+    enc.write_audio_pcm16(&silence_chunk, 200_000)
+        .expect("Write audio chunk 1");
+
+    enc.finalize().expect("Finalize MP4");
+
+    let data = std::fs::read(&mp4_path).expect("Read generated MP4");
+    assert!(data.len() > 512, "MP4 output unexpectedly small: {}", data.len());
+    assert_eq!(&data[4..8], b"ftyp", "MP4 must contain ISO-BMFF ftyp box");
+
+    // Verify decoded frame orientation & RGB channels with Media Foundation IMFSourceReader
+    {
+        use windows::core::HSTRING;
+        use windows::Win32::Media::MediaFoundation::{
+            IMFAttributes, IMFMediaType, IMFSample, IMFSourceReader, MFCreateAttributes,
+            MFCreateMediaType, MFCreateSourceReaderFromURL, MFMediaType_Video, MFSTARTUP_FULL,
+            MFShutdown, MFStartup, MFVideoFormat_RGB32, MF_MT_MAJOR_TYPE, MF_MT_SUBTYPE,
+            MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, MF_SOURCE_READER_FIRST_VIDEO_STREAM,
+            MF_VERSION,
+        };
+        use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
+
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            MFStartup(MF_VERSION, MFSTARTUP_FULL).expect("MFStartup readback");
+            let mut sr_attrs: Option<IMFAttributes> = None;
+            MFCreateAttributes(&mut sr_attrs, 1).expect("MFCreateAttributes for SourceReader");
+            if let Some(ref a) = sr_attrs {
+                let _ = a.SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1);
+            }
+            let url = HSTRING::from(mp4_path.as_os_str());
+            let reader: IMFSourceReader =
+                MFCreateSourceReaderFromURL(&url, sr_attrs.as_ref()).expect("Open SourceReader on MP4");
+            let rgb_type: IMFMediaType = MFCreateMediaType().expect("Create RGB32 out type");
+            rgb_type.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video).unwrap();
+            rgb_type.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32).unwrap();
+            reader
+                .SetCurrentMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, None, &rgb_type)
+                .expect("Configure RGB32 decoder output");
+
+            let mut sample: Option<IMFSample> = None;
+            let mut flags = 0u32;
+            for _ in 0..8 {
+                let mut s: Option<IMFSample> = None;
+                let _ = reader.ReadSample(
+                    MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32,
+                    0,
+                    None,
+                    Some(&mut flags),
+                    None,
+                    Some(&mut s),
+                );
+                if s.is_some() {
+                    sample = s;
+                    break;
+                }
+            }
+            let sample = sample.expect("Must decode at least 1 video sample from MP4");
+            let buf = sample.ConvertToContiguousBuffer().expect("Contiguous buffer");
+            let mut ptr: *mut u8 = std::ptr::null_mut();
+            let mut cur_len = 0u32;
+            buf.Lock(&mut ptr, None, Some(&mut cur_len)).expect("Lock decoded buffer");
+            let slice = std::slice::from_raw_parts(ptr, cur_len as usize);
+
+            // Sample pixel near top center (y=12, x=64) and bottom center (y=52, x=64)
+            let top_idx = (12 * w as usize + 64) * 4;
+            let bot_idx = (52 * w as usize + 64) * 4;
+            let (top_b, top_r) = (slice[top_idx], slice[top_idx + 2]);
+            let (bot_b, bot_r) = (slice[bot_idx], slice[bot_idx + 2]);
+            let _ = buf.Unlock();
+            let _ = MFShutdown();
+
+            assert!(
+                top_r > 180 && top_b < 80,
+                "Top half should be RED (got B={}, R={})",
+                top_b,
+                top_r
+            );
+            assert!(
+                bot_b > 180 && bot_r < 80,
+                "Bottom half should be BLUE (got B={}, R={})",
+                bot_b,
+                bot_r
+            );
+        }
+    }
+
+    let _ = std::fs::remove_file(&mp4_path);
+}
+
+#[test]
+fn test_bgra_nearest_scaling_for_dynamic_game_resizes() {
+    use pixora::recording::recorder::scale_bgra_nearest;
+
+    // 1:1 crop with stride padding (2x2 image in 12-byte pitch rows)
+    let src_padded: Vec<u8> = vec![
+        10, 20, 30, 255,   40, 50, 60, 255,   0, 0, 0, 0,
+        70, 80, 90, 255,   100, 110, 120, 255, 0, 0, 0, 0,
+    ];
+    let copy_1to1 = scale_bgra_nearest(&src_padded, 2, 2, 12, 2, 2);
+    assert_eq!(
+        copy_1to1,
+        vec![
+            10, 20, 30, 255, 40, 50, 60, 255,
+            70, 80, 90, 255, 100, 110, 120, 255,
+        ]
+    );
+
+    // Upscale 2x2 -> 4x4 (simulating game menu 720p -> 1080p stream target)
+    let scaled_up = scale_bgra_nearest(&src_padded, 2, 2, 12, 4, 4);
+    assert_eq!(scaled_up.len(), 4 * 4 * 4);
+    // Top-left (0,0) and (1,1) -> pixel (0,0) = [10,20,30,255]
+    assert_eq!(&scaled_up[0..4], &[10, 20, 30, 255]);
+    assert_eq!(&scaled_up[((4 + 1) * 4)..((4 + 2) * 4)], &[10, 20, 30, 255]);
+    // Bottom-right (3,3) -> pixel (1,1) = [100,110,120,255]
+    assert_eq!(&scaled_up[((3 * 4 + 3) * 4)..((3 * 4 + 4) * 4)], &[100, 110, 120, 255]);
+}
+
+#[cfg(windows)]
+#[test]
+fn test_wasapi_process_loopback_exclusion_initializes() {
+    use pixora::recording::audio::try_open_self_excluded_loopback_for_test;
+    assert!(
+        try_open_self_excluded_loopback_for_test(),
+        "Process-excluded WASAPI loopback must initialize on Windows 10 20348+ / Windows 11"
+    );
 }
 
 
