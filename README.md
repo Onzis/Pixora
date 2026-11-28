@@ -4,16 +4,16 @@
 
 # Pixora
 
-**Next-Generation, GPU-Accelerated Screen Capture & Annotation Studio for Windows**
+**GPU-Accelerated Screen Capture, Recording & Annotation Studio for Windows**
 
-*A clean, blisteringly fast built with pure Rust & GPUI.*
+*Fast, native, offline-first desktop capture crafted in pure Rust & GPUI.*
 
 [English](README.md) • [Русский](README.ru.md)
 
 [![Language](https://img.shields.io/badge/Language-Rust%202024-orange.svg?style=flat-square&logo=rust)](https://www.rust-lang.org/)
 [![UI Framework](https://img.shields.io/badge/UI-GPUI%20(DirectX)-blueviolet.svg?style=flat-square)](https://github.com/zed-industries/zed)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%26%2011-0078D6.svg?style=flat-square&logo=windows)](https://www.microsoft.com/windows)
-[![Version](https://img.shields.io/badge/Version-0.22.2-8174FF.svg?style=flat-square)](https://github.com/Onzis/Pixora/releases)
+[![Version](https://img.shields.io/badge/Version-0.23.0-8174FF.svg?style=flat-square)](https://github.com/Onzis/Pixora/releases)
 [![Author](https://img.shields.io/badge/Author-Onzi-cyan.svg?style=flat-square)](https://github.com/Onzis)
 [![License](https://img.shields.io/badge/License-Apache--2.0-green.svg?style=flat-square)](https://www.apache.org/licenses/LICENSE-2.0)
 
@@ -21,94 +21,58 @@
 
 <img src="assets/interface.png" width="880" alt="Pixora Interface Screenshot" />
 
-*Pixora in action: CleanShot-style floating toolbar, real-time pixel magnifier, and rich annotation canvas.*
+*Pixora in action: monochrome studio interface, smart element snapping, real-time pixel loupe, annotations, and native video/GIF recording.*
 
 ---
 
 </div>
 
 ## Overview
-**Pixora** is a professional, high-performance screen capture and annotation utility engineered specifically for **Windows 10 & 11**. Inspired by the fluid elegance of macOS CleanShot X, Pixora brings pixel-accurate capture, rich vector annotations, offline OCR, smart element snapping, and instant clipboard sharing into a lightweight, native desktop tool.
+**Pixora** is a native, high-performance screen capture, recording, and annotation studio built for **Windows 10 & 11**. Crafted with a clean monochrome Stoic design system, it combines pixel-accurate screenshots, vector annotations, pinned floating notes, local OCR, QR decoding, and hardware-accelerated **MP4 (up to 120 FPS)** and **GIF (25 FPS)** recording — including anti-cheat-safe **Borderless & Fullscreen Game Recording**.
 
-Pixora runs **100% offline and local**. Zero telemetry, zero web bloat, zero background servers.
+Pixora runs **100% offline and local**. Zero telemetry, zero Electron/WebView bloat, zero background servers.
 
 ---
 
-## Built With (Tech Stack)
-Pixora is architected from the ground up for extreme responsiveness, minimal memory usage, and zero runtime dependencies:
-
-- **Language:** **Pure Rust (Edition 2024)** - memory-safe, fearless concurrency, zero garbage collection pauses.
-- **UI Framework:** **[GPUI](https://github.com/zed-industries/zed)** - Zed's state-of-the-art GPU-accelerated rendering engine utilizing DirectX 11/12. Delivers smooth 60+ FPS interactions, custom vector icons, and sub-millisecond input responsiveness.
-- **Native Windows Layer:** Direct **Win32 & WinRT APIs** (`windows-rs` 0.61):
-  - **Windows.Graphics.Capture (WGC):** Hardware-accelerated DirectX 11 capture pipeline with multi-monitor composition, protected content capture, and hardware exclusion via `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`.
-  - **GDI BitBlt Fallback:** Instant fallback for virtual desktop capture across any display topology.
-  - **Windows Runtime OCR (`Windows.Media.Ocr`):** Hardware-accelerated local optical character recognition.
-  - **Per-Monitor V2 HiDPI Awareness:** Crisp pixel-to-pixel rendering on high-resolution displays (100%-300% DPI).
-  - **Shell NotifyIcon & RegisterHotKey:** Native background system tray integration and low-latency global shortcut hooks.
-- **Binary Footprint:** Standalone native executable. **Zero Electron, Zero Tauri, Zero WebView, Zero .NET Runtime, Zero Node.js.** Idle RAM footprint is under 40 MB.
+## Tech Stack
+- **Language:** **Pure Rust (Edition 2024)** — memory-safe concurrency with zero GC pauses.
+- **UI Framework:** **[GPUI](https://github.com/zed-industries/zed)** — GPU-accelerated DirectX 11/12 rendering engine with crisp vector SVG icons and sub-millisecond responsiveness.
+- **Native Windows Layer (`windows-rs` 0.61):**
+  - **Windows.Graphics.Capture (WGC) + GDI Fallback:** Borderless capture without the yellow border (`SetIsBorderRequired(false)`), multi-monitor virtual desktop capture, and `WDA_EXCLUDEFROMCAPTURE`.
+  - **Windows Media Foundation (`IMFSinkWriter`):** Hardware-accelerated **`H.264`**, **`H.265 (HEVC)`**, and **`AV1`** encoding via native `NV12` frames (`30 / 60 / 120 FPS`, up to 50 Mbps) with GPU encoder detection (AMD AMF, NVIDIA NVENC, Intel QSV) and automatic fallback.
+  - **WASAPI Audio + Process Loopback Self-Exclusion:** Mixes desktop audio and microphone into 48 kHz stereo AAC (192 kbps), using `PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE` on Windows 10 20348+ / Windows 11 so Pixora's own shutter sound is never recorded into the video while game audio stays 100% uninterrupted.
+  - **Windows Runtime OCR (`Windows.Media.Ocr`):** Offline multilingual optical character recognition.
+  - **Per-Monitor V2 HiDPI & Win32 Shell Integration:** Crisp rendering across 100%–300% DPI displays, negative multi-monitor coordinates, native tray (`NotifyIcon`), and global hotkeys (`RegisterHotKey`).
+- **Footprint:** Single standalone binary (~40 MB idle RAM, zero external runtime dependencies).
 
 ---
 
 ## Key Features
 
-### 1. Precision Screen Capture & Multi-Monitor Support
-- **Custom Area Capture:** Fluid, pixel-level selection with interactive dimension indicators (Width x Height).
-- **Fullscreen Snapshot:** Instant capture of the entire virtual desktop spanning all displays (`Shift + PrintScreen`).
-- **Active Window Capture:** One-click snapshot of the foreground focused window (`Alt + PrintScreen`).
-- **Smart Window & Element Snapping:** Detects active windows, child controls, and UI panes using Windows UI Automation and pure-Rust visual edge detection (`detect_visual_panes`).
-- **Hardware Capture Exclusion:** Pixora's overlay and windows are excluded from being captured using `WDA_EXCLUDEFROMCAPTURE`.
-- **True Multi-Display:** Handles negative display coordinates, mixed resolutions, and per-monitor DPI scaling without distortion.
+### 1. Screen Capture & Game Recording
+- **Custom Region (`PrintScreen`):** Pixel-accurate selection with 8 interactive resize handles, smart UI Automation & visual pane snapping, and live dimensions.
+- **Fullscreen (`Shift + PrintScreen`) & Active Window (`Alt + PrintScreen`):** Instant one-key snapshots across single or multi-monitor setups.
+- **MP4 Video Recording (`Ctrl + Shift + R`):** Hardware-accelerated recording at **30 / 60 / 120 FPS** (default **60 FPS**) with floating HUD controls (Pause/Resume, Stop, Cancel, live `MM:SS` timer, System Audio & Mic toggles) and 1 ms high-precision frame pacing.
+- **Animated GIF Recording (`Ctrl + Shift + G`):** Smooth GIF89a capture at **15 / 20 / 25 FPS** (default **25 FPS** — exact 40 ms frame timing without 30 FPS rounding jitter).
+- **Direct Game / Fullscreen Recording (`Ctrl + Alt + R`):** Captures active Borderless Windowed and Fullscreen games via WGC without DLL injection or focus stealing, dynamically adapts to resolution switches (`Alt + Enter` / menus via live `ContentSize` scaling), and toggles cleanly with `Ctrl + Alt + P` (Pause/Resume) and `Ctrl + Alt + R` (Stop).
+- **Selectable Video Codecs:** Choose **`H.264`**, **`H.265 (HEVC)`**, or **`AV1`** directly in Settings with automatic GPU encoder detection.
 
-### 2. CleanShot X Aesthetic Overlay & Smart Loupe
-- **Frameless Dark Glass Interface:** Obsidian dark theme (`#0B0B0D` / `#151519` / `#8174FF`) with smooth rounded corners.
-- **8-Handle Interactive Resize:** Drag edges or corners with automatic coordinate normalization in any direction.
-- **Pixel Loupe & Eyedropper:** Real-time magnification lens showing individual pixel grid, live coordinates (X, Y), and instant color sampling.
-- **Adaptive Floating Toolbar:** Auto-centers above or below the selection with strict boundary clamping to keep controls on-screen at all times.
-- **Tooltips:** Responsive hover descriptions for every tool and action.
+### 2. Monochrome Overlay, Magnifier & Pinning
+- **Stoic Monochrome UI (`#0A0A0B` / `#101012` / `#DDD7CA`):** High-contrast sharp geometry with adaptive toolbar clamping and hover tooltips.
+- **Real-Time Pixel Loupe:** Zoomed pixel grid with live `(X, Y)` coordinates and eyedropper readout.
+- **Pin to Screen (`Ctrl + P`):** Float any captured region on top of other windows as a draggable, scrollable-zoom, always-on-top reference note.
+- **Background Beautify:** Quick padding and gradient framing presets for polished sharing.
 
-### 3. Comprehensive Annotation Arsenal
-- **Freehand Pencil:** Smooth freeform sketching with customizable line weight.
-- **Marker / Highlighter:** Translucent highlighter layer (35% opacity) for document review and code callouts.
-- **Arrow:** Vector arrows with clean triangular arrowheads and curved Bezier guides.
-- **Straight Line:** Straight guide lines at any angle.
-- **Rectangle:** Outlined or solid filled bounding boxes with rounded corners.
-- **Ellipse / Circle:** Smooth cubic Bezier curves with optional fill.
-- **Text Tool:** Interactive inline text editor with free transform resizing handles, multiline wrapping, and Cyrillic/Russian keyboard support.
-- **Step Badges (Counters):** Auto-incrementing circular numbered badges (1, 2, 3...) or alphabetical badges (A, B, C...) for step-by-step tutorials.
-- **Dual-Pass Gaussian Blur:** Hide confidential data with adjustable blur radius and quick presets (`Soft 6px`, `Medium 12px`, `Strong 24px`, `Heavy 36px`).
-- **Mosaic Pixelate:** Mosaic block redaction with stepped sizing controls (`[-] 10px [+]`) and quick presets.
-- **Stroke Width Adjustment:** Fine-grained line weight from 1 to 48 px via `[-]` / `[+]` buttons, presets, or mouse wheel.
-- **Non-Destructive History:** Infinite Undo (`Ctrl + Z`) and Redo (`Ctrl + Y`) without degradation of the base image.
+### 3. Annotations & Privacy Tools
+- **Drawing & Shapes:** Freehand Pencil, translucent Marker, Vector & Curved Bezier Arrows, Straight Line, Rectangle, Ellipse/Circle.
+- **Text & Step Counters:** Inline text boxes with free transform resizing handles, Cyrillic/multilingual input, and auto-incrementing numeric (`1, 2, 3`) or alphabetical (`A, B, C`) step badges.
+- **Blur, Pixelate & Spotlight:** Dual-pass Gaussian blur (`6px`–`36px`), configurable mosaic pixelation, and spotlight cutout dimming.
+- **Color Studio & Non-Destructive History:** 24-bit spectrum picker (HEX, RGB, HSV, HSL), mouse-wheel stroke sizing (`1–48 px`), and unlimited Undo (`Ctrl + Z`) / Redo (`Ctrl + Y`).
 
-### 4. RGB Color Studio & Spectrum Picker
-- **24-Bit Full Spectrum (16.7 Million Colors):** Pick any color imaginable.
-- **360° Rainbow Hue Bar:** Smooth continuous spectrum with real-time HSV-to-RGB conversion.
-- **Discrete Channel Controls:** Individual sliders and stepper buttons (`-10`, `-1`, `+1`, `+10`) for Red, Green, and Blue channels (0-255).
-- **Multi-Format Color Readout:** Live HEX (`#RRGGBB`), RGB, HSV, and HSL values with direct keyboard input and 1-click **Copy HEX** button.
-- **Quick Swatches:** Palette of curated designer colors for instant switching.
-
-### 5. Offline Optical Character Recognition (OCR)
-- Built-in offline OCR powered by Windows Runtime (`Windows.Media.Ocr`).
-- Accurately reads Russian, English, and multilingual printed text from screenshots.
-- Interactive OCR modal with single-line merging, tabbed table formatting, and code indentation preservation.
-- Copies recognized text directly to the clipboard in a single click.
-
-### 6. Seamless Export & Clipboard Sharing
-- **1-Click Clipboard Copy (`Ctrl + C` / Enter):** Writes simultaneous dual-format data (`CF_DIBV5` + `PNG`) directly to the Windows Clipboard. Paste instantly into Telegram, Discord, Photoshop, Slack, WhatsApp, Word, or browser.
-- **Lossless PNG Export (`Ctrl + S`):** Lossless PNG compression with smart timestamp naming: `Pixora_YYYY-MM-DD_HHMMSS.png`.
-- **Audio Feedback:** Optional subtle Windows camera shutter sound effect upon capture.
-- **Toast Notifications:** Native balloon notifications confirm copy/save operations cleanly.
-
-### 7. Background Daemon & Global Hotkeys
-- Runs silently in the Windows System Tray (`NotifyIcon`) with zero console windows.
-- Global hotkey management using low-overhead Win32 hooks.
-
-### 8. Native Settings Hub
-- GPUI-powered configuration window.
-- **General:** Toggle startup with Windows registry, auto-copy to clipboard, shutter sounds, and screenshot destination folder.
-- **Capture:** Configure loupe visibility, dimension badges, and default brush stroke.
-- **Shortcuts:** Interactive hotkey remapping directly from the UI.
-- **About:** Version information, architecture overview, and credits.
+### 4. Local OCR, QR Decoding & Instant Export
+- **Offline OCR:** Recognizes Russian, English, and multilingual text, code indentation, and tables cleanly with 1-click clipboard copy.
+- **Built-in QR Decoder:** Detects and parses QR URLs/payloads directly from captured regions.
+- **Seamless Export:** Simultaneous `CF_DIBV5` + `PNG` clipboard writes (`Ctrl + C` / `Enter`), lossless PNG / configurable JPEG export (`Ctrl + S`), customizable filename patterns (`Pixora_%Y-%m-%d_%H-%M-%S`), native toast notifications, and error/crash-only `pixora.log`.
 
 ---
 
@@ -119,12 +83,16 @@ Pixora is architected from the ground up for extreme responsiveness, minimal mem
 | `PrintScreen` | Capture selected region | Yes |
 | `Shift + PrintScreen` | Capture entire virtual screen | Yes |
 | `Alt + PrintScreen` | Capture current active window | Yes |
+| `Ctrl + Shift + R` | Select area to record MP4 video | Yes |
+| `Ctrl + Shift + G` | Select area to record GIF | Yes |
+| `Ctrl + Alt + R` | Start / stop direct game or fullscreen capture | Yes |
+| `Ctrl + Alt + P` | Pause / resume active recording | Yes |
 | `Ctrl + C` / `Enter` | Copy screenshot to clipboard | No |
-| `Ctrl + S` | Save screenshot to PNG file | No |
-| `Ctrl + Z` | Undo last action | No |
-| `Ctrl + Y` | Redo action | No |
+| `Ctrl + S` | Save screenshot to file | No |
+| `Ctrl + P` | Pin selection floating on screen | No |
+| `Ctrl + Z` / `Ctrl + Y` | Undo / Redo annotation | No |
 | `Escape` | Cancel selection / Close overlay | No |
-| `Mouse Wheel` | Increase / decrease brush stroke width | No |
+| `Mouse Wheel` | Adjust brush stroke width | No |
 
 ---
 
@@ -132,7 +100,7 @@ Pixora is architected from the ground up for extreme responsiveness, minimal mem
 
 ### Prerequisites
 - Windows 10 or 11 (x64)
-- Rust toolchain (stable, edition 2024)
+- Rust toolchain (stable, Edition 2024)
 
 ### Build Commands
 
@@ -141,17 +109,17 @@ Pixora is architected from the ground up for extreme responsiveness, minimal mem
 git clone https://github.com/Onzis/Pixora.git
 cd Pixora
 
-# Check compilation and type-check
-cargo check
+# Lint and check types
+cargo clippy --all-targets
 
-# Run automated test suite (53 unit & integration tests)
-cargo test
+# Run automated test suite (60 unit & integration tests)
+cargo test --all-targets
 
-# Compile optimized release binary
+# Build optimized standalone executable
 cargo build --release
 ```
 
-The resulting standalone executable is generated at `target/release/Pixora.exe`.
+The standalone binary is generated at `target/release/Pixora.exe`.
 
 ---
 
